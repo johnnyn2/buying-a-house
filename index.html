@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>香港一站式置業入市計劃 — 轉租為買與負擔能力分析</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css?v=20261212h" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="header-top">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">🏠</div>
+          <div>
+            <h1>香港一站式置業入市計劃</h1>
+            <p>轉租為買時機評估 · 儲蓄目標試算 · 新樓／舊樓負擔能力與按揭建議</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <a class="btn-ghost" href="https://retailbank.hsbc.com.hk/zh-hk/mortgage-calculator/budget-planner" target="_blank" rel="noopener noreferrer">
+            HSBC 按揭計算器 ↗
+          </a>
+          <button type="button" id="btn-reset" class="btn-ghost">重設預設值</button>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist" aria-label="主要頁面">
+        <button type="button" class="nav-tab active" data-tab="page1" role="tab" aria-selected="true">
+          1. 轉租為買與儲蓄目標
+        </button>
+        <button type="button" class="nav-tab" data-tab="page2" role="tab" aria-selected="false">
+          2. 財務負擔能力與按揭方案
+        </button>
+        <button type="button" class="nav-tab" data-tab="page3" role="tab" aria-selected="false">
+          3. 置業流程與法例參考
+        </button>
+        <button type="button" class="nav-tab" data-tab="page4" role="tab" aria-selected="false">
+          4. HSBC 按揭預算計算機
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main-container">
+    <!-- ==================== SHARED WORKSPACE: PAGE 1 & PAGE 2 ==================== -->
+    <div id="p12-workspace" class="workspace-grid">
+      <!-- Single Consolidated Left Sidebar (Shared across Page 1 & Page 2) -->
+      <aside class="sidebar-panel" id="shared-sidebar">
+        <div class="card">
+          <div class="form-group-title">目標物業與首期（Page 1 &amp; 2 共用）</div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="p2-new-price">新樓 / 目標樓價</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-new-price" min="2000000" max="30000000" step="100000" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="p2-old-price">舊樓：樓價</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-old-price" min="2000000" max="30000000" step="100000" />
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="p1-dp-ratio">預算首期成數（租買對比用）</label>
+            <div class="input-wrap has-suffix">
+              <input type="number" id="p1-dp-ratio" min="10" max="90" step="1" />
+              <span class="input-suffix">%</span>
+            </div>
+            <div class="field-hint" id="p1-dp-ratio-hint">借 80% · 需按保</div>
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-label-wrap">
+              <span class="toggle-title">首期自動調整（Auto-Adjust）</span>
+              <span class="toggle-desc">Page 2 優先 30% 首期，不足時自動建議按揭成數；關閉時沿用上方預算首期成數</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="p2-auto-dp" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="p2-offplan">新樓：樓花期</label>
+              <div class="input-wrap has-suffix">
+                <input type="number" id="p2-offplan" min="0" max="36" step="1" />
+                <span class="input-suffix">個月</span>
+              </div>
+            </div>
+            <div class="field">
+              <label for="p2-legal">律師費</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-legal" min="0" step="1000" />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group-title">家庭入息與儲蓄</div>
+
+          <div class="field">
+            <label for="shared-savings">現有家庭儲蓄 (HK$)</label>
+            <div class="input-wrap has-prefix">
+              <span class="input-prefix">$</span>
+              <input type="number" id="shared-savings" min="0" step="10000" />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="p2-user-gross">用家月入 (扣MPF前)</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-user-gross" min="0" step="1000" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="p2-mpf">用家 MPF (自動)</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-mpf" min="0" step="100" disabled />
+              </div>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="p2-partner-gross">伴侶月入 (扣MPF前)</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-partner-gross" min="0" step="1000" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="p2-partner-mpf">伴侶 MPF (自動)</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-partner-mpf" min="0" step="100" disabled />
+              </div>
+            </div>
+          </div>
+          <div class="field-hint" style="margin:-4px 0 10px;">MPF 自動計算：&lt;$7,100 免供 · 5% · 上限 $1,500/月</div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="p2-user-net">用家真正可用月入</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-user-net" readonly />
+              </div>
+            </div>
+            <div class="field">
+              <label for="p2-partner-net">伴侶真正可用月入</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-partner-net" readonly />
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="p2-total-income">家庭總入息（自動加總）</label>
+            <div class="input-wrap has-prefix">
+              <span class="input-prefix">$</span>
+              <input type="number" id="p2-total-income" readonly />
+            </div>
+          </div>
+
+          <div class="form-group-title">每月開支與租樓狀況</div>
+
+          <div class="toggle-row">
+            <div class="toggle-label-wrap">
+              <span class="toggle-title">現在是不是租樓</span>
+              <span class="toggle-desc">如是，樓花期將計入「邊租邊供」租金支出</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="p2-is-renting" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="shared-rent">現時月租</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="shared-rent" min="0" step="500" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="p2-living">每月生活費</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-living" min="0" step="1000" />
+              </div>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="p2-childcare">每月育兒開支</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-childcare" min="0" step="500" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="p2-insurance">全年保費</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-insurance" min="0" step="100" />
+              </div>
+              <div class="field-hint" id="p2-ins-monthly">約 $906 / 月</div>
+            </div>
+          </div>
+
+          <div class="form-group-title">入市與置業選項</div>
+
+          <div class="toggle-row">
+            <div class="toggle-label-wrap">
+              <span class="toggle-title">投資儲蓄 Toggle</span>
+              <span class="toggle-desc">如繼續租樓，將首期與差額作複息投資</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="p1-invest" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="field" id="p1-invest-rate-wrap" style="display:none;">
+            <label for="p1-invest-rate">預期年化投資回報率</label>
+            <div class="input-wrap has-suffix">
+              <input type="number" id="p1-invest-rate" min="0" max="20" step="0.5" />
+              <span class="input-suffix">%</span>
+            </div>
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-label-wrap">
+              <span class="toggle-title">買新樓：經紀佣金 (1%)</span>
+              <span class="toggle-desc">新盤一般由發展商支付佣金（預設否）</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="p1-new-comm" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-label-wrap">
+              <span class="toggle-title">買舊樓：經紀佣金 (1%)</span>
+              <span class="toggle-desc">二手樓買家一般需付 1% 佣金（預設是）</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="p1-old-comm" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-label-wrap">
+              <span class="toggle-title">買新樓：額外裝修</span>
+              <span class="toggle-desc">新盤多附基本裝修（預設否）</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="p1-new-reno" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-label-wrap">
+              <span class="toggle-title">買舊樓：額外裝修</span>
+              <span class="toggle-desc">二手樓一般需預留裝修費（預設是）</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="p1-old-reno" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <details class="advanced-box">
+            <summary>進階假設（利率、裝修、增長與按保）</summary>
+            <div class="field-row">
+              <div class="field">
+                <label for="shared-rate">按揭年利率</label>
+                <div class="input-wrap has-suffix">
+                  <input type="number" id="shared-rate" min="0.5" max="10" step="0.125" />
+                  <span class="input-suffix">%</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="shared-years">按揭年期</label>
+                <select id="shared-years">
+                  <option value="20">20 年</option>
+                  <option value="25">25 年</option>
+                  <option value="30">30 年</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="p1-old-reno-cost">舊樓裝修預算</label>
+                <div class="input-wrap has-prefix">
+                  <span class="input-prefix">$</span>
+                  <input type="number" id="p1-old-reno-cost" min="0" step="50000" />
+                </div>
+              </div>
+              <div class="field">
+                <label for="p1-new-reno-cost">新樓裝修預算</label>
+                <div class="input-wrap has-prefix">
+                  <span class="input-prefix">$</span>
+                  <input type="number" id="p1-new-reno-cost" min="0" step="50000" />
+                </div>
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="p1-prop-growth">樓價年增長</label>
+                <div class="input-wrap has-suffix">
+                  <input type="number" id="p1-prop-growth" min="-5" max="10" step="0.5" />
+                  <span class="input-suffix">%</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="p1-rent-growth">租金年增長</label>
+                <div class="input-wrap has-suffix">
+                  <input type="number" id="p1-rent-growth" min="-5" max="10" step="0.5" />
+                  <span class="input-suffix">%</span>
+                </div>
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="p1-maint">每月管理費/雜費</label>
+                <div class="input-wrap has-prefix">
+                  <span class="input-prefix">$</span>
+                  <input type="number" id="p1-maint" min="0" step="200" />
+                </div>
+              </div>
+              <div class="field">
+                <label for="p1-buffer">額外應急儲備</label>
+                <div class="input-wrap has-prefix">
+                  <span class="input-prefix">$</span>
+                  <input type="number" id="p1-buffer" min="0" step="50000" />
+                </div>
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="p2-rebate">新樓：回佣</label>
+                <div class="input-wrap has-suffix">
+                  <input type="number" id="p2-rebate" min="0" max="5" step="0.1" />
+                  <span class="input-suffix">%</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="p2-fire">火險比率</label>
+                <input type="number" id="p2-fire" min="0" max="0.01" step="0.0001" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="p2-mip-rate">按保保費率 (自動)</label>
+                <div class="input-wrap has-suffix">
+                  <input type="number" id="p2-mip-rate" min="0" max="10" step="0.01" disabled />
+                  <span class="input-suffix">%</span>
+                </div>
+                <div class="field-hint" id="p2-mip-rate-hint">依 HKMC 保費表自動計算</div>
+              </div>
+              <div class="field">
+                <label for="p2-mip-mode">按保繳付方式</label>
+                <select id="p2-mip-mode">
+                  <option value="finance">一筆過繳交 – 加入按揭借貸</option>
+                  <option value="lumpSum">一筆過繳交 – 自行繳付</option>
+                  <option value="annual">每年繳交 – 自行繳付</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="p2-other-debt">其他每月供款</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-other-debt" min="0" step="500" />
+              </div>
+            </div>
+          </details>
+        </div>
+      </aside>
+
+      <!-- Right Main Content Stack (Page 1 & Page 2 swap here while sidebar stays fixed) -->
+      <div class="results-stack">
+        <!-- ==================== PAGE 1 ==================== -->
+        <section id="page1" class="page-section active" role="tabpanel">
+          <!-- Right Main Content: Page 1 Analysis -->
+        <div class="results-column">
+          <!-- Verdict Banner -->
+          <div id="p1-verdict" class="verdict-banner"></div>
+
+          <!-- KPI Summary Row -->
+          <div class="kpi-grid" id="p1-kpis"></div>
+
+          <!-- Recommended Entry Price Based on Current Savings -->
+          <div class="card" id="p1-savings-rec-card"></div>
+
+          <!-- Rent vs Buy Decision & Monthly Payment Threshold Card -->
+          <div class="card" id="p1-threshold-card"></div>
+
+          <!-- 10-Year Asset Comparison under 0% Rent Growth -->
+          <div class="card" id="p1-zero-rent-10y"></div>
+
+          <!-- Charts Row -->
+          <div class="charts-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">轉租為買：20年淨資產走勢對比</h2>
+                  <p class="card-subtitle" id="p1-rvb-sub">買新樓 vs 買舊樓 vs 繼續租樓</p>
+                </div>
+              </div>
+              <div class="chart-box">
+                <canvas id="chart-rent-vs-buy"></canvas>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">各樓價所需儲蓄 vs 現有儲蓄</h2>
+                  <p class="card-subtitle">綠色虛線為現有儲蓄水平，低於虛線代表資金已足夠入市</p>
+                </div>
+              </div>
+              <div class="chart-box">
+                <canvas id="chart-savings-ladder"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <!-- Target Price vs Required Savings Table -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">不同目標樓價所需儲蓄對照表（新樓 vs 舊樓）</h2>
+                <p class="card-subtitle" id="p1-ladder-sub">自動按香港 2026 最新從價印花稅稅階計算，並估算達標所需儲蓄月數</p>
+              </div>
+              <div class="segmented" id="p1-ladder-mode">
+                <button type="button" data-dp="selected" class="active">按已選首期</button>
+                <button type="button" data-dp="0.3">7成按揭 (免按保)</button>
+                <button type="button" data-dp="0.1">9成按揭 (最低首期)</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>目標樓價</th>
+                    <th>印花稅 (稅率)</th>
+                    <th>首期金額</th>
+                    <th>新樓總需儲蓄</th>
+                    <th>新樓差額 / 達標</th>
+                    <th>舊樓總需儲蓄</th>
+                    <th>舊樓差額 / 達標</th>
+                  </tr>
+                </thead>
+                <tbody id="p1-ladder-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+        <!-- ==================== PAGE 2 ==================== -->
+        <section id="page2" class="page-section" role="tabpanel">
+          <!-- Right Main Content: Page 2 Analysis -->
+        <div class="results-column">
+          <!-- Overall Recommended Budget Banner -->
+          <div id="p2-ceiling-banner" class="verdict-banner"></div>
+
+          <!-- Side-by-Side Comparison: Target New Property vs Target Old Property -->
+          <div class="compare-grid" id="p2-compare-cards"></div>
+
+          <!-- Active Focus Selector for Charts & Matrix -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">深入按揭方案與每月現金流分析</h2>
+                <p class="card-subtitle">切換查看目標「新樓」或「舊樓」的每月現金流及不同按揭成數（7成 vs 8成 vs 8.5成 vs 9成）總開支對比</p>
+              </div>
+              <div class="segmented" id="p2-focus-toggle">
+                <button type="button" data-focus="new" class="active">新樓分析</button>
+                <button type="button" data-focus="old">舊樓分析</button>
+              </div>
+            </div>
+
+            <div id="p2-focus-callout" class="callout info" style="margin-bottom: 16px;"></div>
+
+            <div class="charts-grid">
+              <div>
+                <h3 style="margin:0 0 8px;font-size:0.92rem;">每月家庭現金流拆解</h3>
+                <div class="chart-box">
+                  <canvas id="chart-cashflow"></canvas>
+                </div>
+              </div>
+              <div>
+                <h3 style="margin:0 0 8px;font-size:0.92rem;">不同按揭成數：前期開支 vs 總利息+按保</h3>
+                <div class="chart-box">
+                  <canvas id="chart-ltv-compare"></canvas>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Multi-Price Affordability Matrix -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" id="p2-matrix-title">不同樓價負擔能力矩陣（自動推薦最佳按揭成數）</h2>
+                <p class="card-subtitle">根據家庭入息、現有儲蓄、香港法定印花稅與 DSR ≤ 50% 準則，一覽各樓價應如何上車</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>樓價</th>
+                    <th>建議方案 (按揭/首期)</th>
+                    <th>印花稅</th>
+                    <th>
+                      前期總開支
+                      <span class="info-tooltip-wrap tooltip-down" tabindex="0" aria-label="前期總開支計算公式">
+                        <span class="info-tooltip-icon">?</span>
+                        <div class="info-tooltip-box" role="tooltip">
+                          <div class="info-tooltip-title">前期總開支計算公式</div>
+                          <div>首期 + 從價印花稅 (AVD) + 律師費 + 火險 + 經紀佣金 + 額外裝修預算 + 一次付清按保費（如適用）</div>
+                        </div>
+                      </span>
+                    </th>
+                    <th>
+                      買後餘額
+                      <span class="info-tooltip-wrap tooltip-down" tabindex="0" aria-label="買後餘額計算公式">
+                        <span class="info-tooltip-icon">?</span>
+                        <div class="info-tooltip-box" role="tooltip">
+                          <div class="info-tooltip-title">買後餘額計算公式</div>
+                          <div>家庭現有儲蓄 − 前期總開支</div>
+                          <div style="margin-top:4px;color:#94a3b8;font-size:0.72rem;">註：新樓發展商現金回贈一般於交樓時才入帳，不扣減即時前期支出。</div>
+                        </div>
+                      </span>
+                    </th>
+                    <th>
+                      每月供款
+                      <span class="info-tooltip-wrap tooltip-down" tabindex="0" aria-label="每月供款計算公式">
+                        <span class="info-tooltip-icon">?</span>
+                        <div class="info-tooltip-box" role="tooltip">
+                          <div class="info-tooltip-title">每月供款計算公式</div>
+                          <div>以總貸款額（基本貸款 + 加借按保費）按年利率及供款年期以等額本息 (PMT) 計算，含首月本金與利息。</div>
+                        </div>
+                      </span>
+                    </th>
+                    <th>
+                      DSR
+                      <span class="info-tooltip-wrap tooltip-down" tabindex="0" aria-label="DSR 計算公式">
+                        <span class="info-tooltip-icon">?</span>
+                        <div class="info-tooltip-box" role="tooltip">
+                          <div class="info-tooltip-title">供款入息比率 (DSR)</div>
+                          <div>(每月按揭供款 + 其他每月債務) ÷ 家庭可用總月入 × 100%</div>
+                          <div style="margin-top:4px;color:#94a3b8;font-size:0.72rem;">香港金管局規定上限為 ≤ 50%。</div>
+                        </div>
+                      </span>
+                    </th>
+                    <th>
+                      入伙後月儲蓄
+                      <span class="info-tooltip-wrap tooltip-down" tabindex="0" aria-label="入伙後月儲蓄計算公式">
+                        <span class="info-tooltip-icon">?</span>
+                        <div class="info-tooltip-box" role="tooltip">
+                          <div class="info-tooltip-title">入伙後月儲蓄計算公式</div>
+                          <div>家庭可用總月入 − 每月按揭供款 − 每月生活費 − 每月育兒開支 − 每月攤分保費（全年保費 ÷ 12）− 其他每月債務</div>
+                          <div style="margin-top:4px;color:#94a3b8;font-size:0.72rem;">註：入伙後已無需交租；移至每列數字旁的「?」可查看該樓價的實際算式。</div>
+                        </div>
+                      </span>
+                    </th>
+                    <th>
+                      負擔評估
+                      <span class="info-tooltip-wrap tooltip-down" tabindex="0" aria-label="負擔評估準則">
+                        <span class="info-tooltip-icon">?</span>
+                        <div class="info-tooltip-box" role="tooltip">
+                          <div class="info-tooltip-title">負擔評估準則</div>
+                          <div>綜合按揭成數上限、DSR ≤ 50%（警戒線 45%）、買後及交樓現金結餘（應急儲備門檻）與入伙後月儲蓄（≥ $5,000）自動評級。</div>
+                        </div>
+                      </span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody id="p2-matrix-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+      </div>
+    </div>
+
+    <!-- ==================== PAGE 3 ==================== -->
+    <section id="page3" class="page-section" role="tabpanel">
+      <div class="guide-grid">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">香港最新從價印花稅（AVD）稅階表</h2>
+              <p class="card-subtitle">適用於 2026 年 2 月 26 日或之後簽立的住宅物業買賣協議（第 1 標準第 1 部及第 2 標準）</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>物業售價或價值（較高者）</th>
+                  <th>適用稅率 / 計算方法</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td>$4,000,000 或以下</td><td><strong>$100</strong></td></tr>
+                <tr><td>$4,000,001 – $4,323,780</td><td>$100 + 超出 $400萬款額的 20%</td></tr>
+                <tr><td>$4,323,781 – $4,500,000</td><td><strong>1.5%</strong></td></tr>
+                <tr><td>$4,500,001 – $4,935,480</td><td>$67,500 + 超出 $450萬款額的 10%</td></tr>
+                <tr><td>$4,935,481 – $6,000,000</td><td><strong>2.25%</strong></td></tr>
+                <tr><td>$6,000,001 – $6,642,860</td><td>$135,000 + 超出 $600萬款額的 10%</td></tr>
+                <tr><td>$6,642,861 – $9,000,000</td><td><strong>3.0%</strong></td></tr>
+                <tr><td>$9,000,001 – $10,080,000</td><td>$270,000 + 超出 $900萬款額的 10%</td></tr>
+                <tr><td>$10,080,001 – $20,000,000</td><td><strong>3.75%</strong></td></tr>
+                <tr><td>$20,000,001 – $21,739,120</td><td>$750,000 + 超出 $2,000萬款額的 10%</td></tr>
+                <tr><td>$21,739,121 – $100,000,000</td><td><strong>4.25%</strong></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="form-group-title" style="margin-top:20px;">申請高成數按揭（9成按保）主要條件</div>
+          <ul class="breakdown-list">
+            <li><span>首置身份</span><strong>未持有任何本地住宅物業</strong></li>
+            <li><span>入息要求</span><strong>固定受薪人士（非固定收入最高8成）</strong></li>
+            <li><span>物業用途</span><strong>必須自住，不可出租</strong></li>
+            <li><span>樓價上限</span><strong>$1,000萬或以下可借9成；$1,500萬內可借8成</strong></li>
+            <li><span>樓花限制</span><strong>取用按揭起計 12 個月內落成（預售樓花同意方案）</strong></li>
+            <li><span>供款入息比率 (DSR)</span><strong>不超過 50%</strong></li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">一手新盤買樓流程與注意事項</h2>
+              <p class="card-subtitle">整理自置業實戰筆記，涵蓋抽籤、簽約、按揭申請及收樓關鍵步驟</p>
+            </div>
+          </div>
+          <ol class="timeline">
+            <li>
+              <div class="timeline-step-title">1. 開賣前最少 7 日：研究樓書及參觀示範單位</div>
+              <div class="timeline-step-desc">於「一手住宅物業銷售資訊網」下載樓書，參觀「清水示位」量度尺寸並留意座向、周邊發展及會所開支。</div>
+            </li>
+            <li>
+              <div class="timeline-step-title">2. 開賣前最少 3 日：核對價單與銷售安排</div>
+              <div class="timeline-step-desc">比較「即供付款」（折扣高、較少估價不足風險，但樓花期需邊租邊供）與「建築期付款」。若樓花期長於 12 個月且需借高成數按揭，務必先向銀行及 HKMC 查詢。</div>
+            </li>
+            <li>
+              <div class="timeline-step-title">3. 入票與抽籤</div>
+              <div class="timeline-step-desc">準備身份證副本及約 10 萬元本票入票。避免短時間內向多間銀行做「預先批核」以免產生過多信貸硬性查詢。</div>
+            </li>
+            <li>
+              <div class="timeline-step-title">4. 揀樓日：簽回佣紙、臨約及付 5% 細訂</div>
+              <div class="timeline-step-desc">揀定單位後先與代理簽署「佣金回贈確認書」（回佣紙），再簽臨時買賣合約並以支票／本票支付 5% 細訂（謹記確保往來戶口資金充裕）。</div>
+            </li>
+            <li>
+              <div class="timeline-step-title">5. 5 個工作天內：委託認可律師樓簽正約及交印花稅</div>
+              <div class="timeline-step-desc">選用銀行 On-list 律師行，簽署正式買賣合約並以本票繳付印花稅及律師費。簽正約後切勿撻訂，否則損失 10% 大訂兼可能被追討差價。</div>
+            </li>
+            <li>
+              <div class="timeline-step-title">6. 申請按揭與 Mortgage Link 戶口</div>
+              <div class="timeline-step-desc">備妥近 3 個月糧單、銀行出糧月結單、住址證明、MPF 供款紀錄及最近 1 年稅單；同步開立高息存款掛鈎（Mortgage Link）戶口對沖按揭利息。</div>
+            </li>
+            <li>
+              <div class="timeline-step-title">7. 60 天付大訂、100 天成交及收樓驗樓</div>
+              <div class="timeline-step-desc">按合約時間存入大訂及首期尾數至律師樓戶口。留意關鍵日期未必等於實際交樓日，租約期宜預留緩衝，收匙後安排驗樓。</div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PAGE 4: HSBC MORTGAGE CALCULATOR ==================== -->
+    <section id="page4" class="page-section" role="tabpanel">
+      <div class="workspace-grid">
+        <!-- Left Sidebar: HSBC Budget Planner Inputs -->
+        <aside class="sidebar-panel">
+          <div class="card">
+            <div class="form-group-title">物業資料（HSBC 置業預算評估）</div>
+
+            <div class="field">
+              <label for="hsbc-price">物業價格 (HK$)</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="hsbc-price" min="500000" max="50000000" step="100000" />
+              </div>
+            </div>
+
+            <div class="toggle-row">
+              <div>
+                <div class="toggle-label">首次置業 / 香港永久性居民</div>
+                <div class="toggle-desc">影響 HKMC 高成數按揭上限（≤$1,000萬最高 9 成）</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="hsbc-first-time" />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="field">
+              <label for="hsbc-mip-option">按揭保險計劃（MIP）保費選擇</label>
+              <select id="hsbc-mip-option">
+                <option value="finance">一筆過繳交 – 加入按揭借貸</option>
+                <option value="upfront">一筆過繳交 – 自行繳付</option>
+                <option value="annual">每年繳交 – 自行繳付</option>
+              </select>
+              <div class="field-hint">僅於借貸成數高於 70% 時適用（按 HKMC 官方保費表依成數、年期及首置身份自動計算）</div>
+            </div>
+
+            <div class="form-group-title">按揭計劃資料</div>
+
+            <div class="field">
+              <label>借貸金額輸入方式</label>
+              <div class="segmented" id="hsbc-loan-mode">
+                <button type="button" data-mode="percent" class="active">按樓價百份比 (%)</button>
+                <button type="button" data-mode="amount">按實際金額 (港幣)</button>
+              </div>
+            </div>
+
+            <div class="field" id="hsbc-loan-pct-wrap">
+              <label for="hsbc-loan-pct">借貸成數 (%)</label>
+              <div class="input-wrap has-suffix">
+                <input type="number" id="hsbc-loan-pct" min="10" max="90" step="5" />
+                <span class="input-suffix">%</span>
+              </div>
+              <div class="field-hint" id="hsbc-loan-pct-hint">首期：30%（$2,100,000）</div>
+            </div>
+
+            <div class="field" id="hsbc-loan-amt-wrap" style="display:none;">
+              <label for="hsbc-loan-amt">借貸金額 (HK$)</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="hsbc-loan-amt" min="0" step="50000" />
+              </div>
+              <div class="field-hint" id="hsbc-loan-amt-hint">借貸成數：70.0%</div>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="hsbc-rate">年利率 (%)</label>
+                <div class="input-wrap has-suffix">
+                  <input type="number" id="hsbc-rate" min="0.5" max="12" step="0.125" />
+                  <span class="input-suffix">%</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="hsbc-years">貸款年期（5–30 年）</label>
+                <div class="input-wrap has-suffix">
+                  <input type="number" id="hsbc-years" min="5" max="30" step="1" />
+                  <span class="input-suffix">年</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-group-title">其他資料</div>
+
+            <div class="field">
+              <label for="hsbc-legal">律師費 (HK$)</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="hsbc-legal" min="0" step="1000" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label>地產經紀佣金輸入方式</label>
+              <div class="segmented" id="hsbc-comm-mode">
+                <button type="button" data-mode="percent" class="active">按樓價百份比 (%)</button>
+                <button type="button" data-mode="amount">按實際金額 (港幣)</button>
+              </div>
+            </div>
+
+            <div class="field" id="hsbc-comm-pct-wrap">
+              <label for="hsbc-comm-pct">地產經紀佣金 (%)</label>
+              <div class="input-wrap has-suffix">
+                <input type="number" id="hsbc-comm-pct" min="0" max="5" step="0.1" />
+                <span class="input-suffix">%</span>
+              </div>
+            </div>
+
+            <div class="field" id="hsbc-comm-amt-wrap" style="display:none;">
+              <label for="hsbc-comm-amt">地產經紀佣金 (HK$)</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="hsbc-comm-amt" min="0" step="1000" />
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right Main Content: HSBC Mortgage Outputs -->
+        <div class="results-column">
+          <div id="hsbc-alert" class="verdict-banner"></div>
+
+          <!-- Core 5 Requested KPIs -->
+          <div class="kpi-grid" id="hsbc-kpis"></div>
+
+          <!-- Monthly Principal vs Interest Breakdown & HSBC Total Cost Summary -->
+          <div class="compare-grid" id="hsbc-summary-cards"></div>
+
+          <!-- Year-by-Year Principal & Interest Amortization Table -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">按揭還款拆解表（每月本金開支 vs 利息開支）</h2>
+                <p class="card-subtitle">展示各年期首月之每月本金與利息開支、該年累計本息及尚餘貸款結餘</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>年期</th>
+                    <th class="num">每月還款額（本金開支）</th>
+                    <th class="num">每月還款額（利息開支）</th>
+                    <th class="num">當年已還本金</th>
+                    <th class="num">當年利息支出</th>
+                    <th class="num">期末尚餘貸款</th>
+                  </tr>
+                </thead>
+                <tbody id="hsbc-schedule-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    免責聲明：本網站所有按揭供款、印花稅、按揭保險及淨資產模擬均供參考，實際批核成數、利率、估價及保費以香港金融管理局、按證保險公司（HKMC）及銀行最終批核為準。
+  </footer>
+
+  <!-- Downpayment Insufficient Warning Modal -->
+  <div id="dp-warning-modal" class="modal-backdrop" role="alertdialog" aria-modal="true" aria-labelledby="dp-warning-title" hidden>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div class="modal-icon" aria-hidden="true">⚠️</div>
+        <h2 id="dp-warning-title" class="modal-title">現有儲蓄不足以支付預算首期</h2>
+      </div>
+      <div id="dp-warning-body" class="modal-body"></div>
+      <div class="modal-actions">
+        <button type="button" id="dp-warning-close" class="btn-primary">知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js?v=20261212h"></script>
+</body>
+</html>
