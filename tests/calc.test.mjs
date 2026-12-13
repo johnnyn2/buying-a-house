@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateHKEmployeeMpf,
+  calculateHKMonthlyRatesAndRent,
   calculateHKStampDuty,
   calculateOffPlanMonths,
   getMaxLtvRule,
@@ -157,10 +158,10 @@ test('Rent vs Buy threshold & 30-year 0% rent growth comparison', () => {
   assert.equal(analysis.zeroRent30Y.newProp.yearly[29].cumulativeRentPaid, 6_300_000);
   assert.ok(analysis.zeroRent30Y.newProp.yearly[29].cumulativeBuySunkCost > 0);
   assert.ok(analysis.zeroRent30Y.newProp.yearly[29].equityAtCost > 7_000_000 * 0.2);
-  // Sunk parity monthly payment for $17,500 rent & $2,500 maint at 3.5%/30y should be ~$23,094
+  // Sunk parity monthly payment for $17,500 rent & $2,500 maint + auto rates & gov rent at 3.5%/30y should be ~$21,289
   assert.ok(
-    analysis.sunkParity.monthlyPayment > 22_000 && analysis.sunkParity.monthlyPayment < 24_000,
-    `Expected sunk parity payment ~$23,094, got ${analysis.sunkParity.monthlyPayment}`
+    analysis.sunkParity.monthlyPayment > 20_500 && analysis.sunkParity.monthlyPayment < 22_000,
+    `Expected sunk parity payment ~$21,289, got ${analysis.sunkParity.monthlyPayment}`
   );
   // With 5% investment return and only 2% property growth, renting should beat buying at 30Y
   assert.equal(analysis.zeroRent30Y.newProp.beatsRent, false);
@@ -224,14 +225,15 @@ test('recommendPriceBySavings recommends optimal LTV considering savings, income
     Math.abs(
       rec.newProp.baseLoanInterest +
         rec.newProp.mipLoanInterest +
-        rec.newProp.monthlyMaintenance -
+        rec.newProp.monthlyMaintenance +
+        rec.newProp.monthlyRatesAndRent -
         rec.newProp.monthlySunkCost
     ) <= 1
   );
   assert.ok(rec.newProp.dsrPercent <= 50);
   assert.ok(rec.newProp.postMoveInSurplus >= 0);
   // With sufficient savings, optimal price should push right up to the sunk-cost-below-rent ceiling
-  assert.ok(rec.newProp.recommendedPrice >= 6_000_000);
+  assert.ok(rec.newProp.recommendedPrice >= 5_500_000);
 
   // High living + childcare expenses should tighten recommended price
   const highExp = recommendPriceBySavings({
@@ -368,3 +370,75 @@ test('findBestMortgagePlan resolves downpayment/LTV to 1% precision instead of 5
   assert.equal(Math.round(plan.recommended.ltv * 100), 82);
   assert.equal(plan.allOptions.length, 21); // 30% down to 10% in 1% steps
 });
+
+test('New expense parameters: furniture/moving, new handover misc, salaries tax, and auto rates & gov rent', () => {
+  // 1. Auto rates & government rent: $6M -> 3% RV = $180k/yr -> 8% = $14,400/yr -> $1,200/mo
+  const rates6M = calculateHKMonthlyRatesAndRent(6_000_000);
+  assert.equal(rates6M.monthlyTotal, 1_200);
+  assert.equal(calculateHKMonthlyRatesAndRent(7_000_000).monthlyTotal, 1_400);
+
+  // 2. Page 2 evaluateScenario includes furnitureMovingCost (both), newHandoverMiscCost (new only),
+  //    annualSalariesTax (/12 in cashflow/savings, NOT DSR), and auto monthlyRatesAndRent (post-move-in only)
+  const baseEv = evaluateScenario({
+    propertyType: 'new',
+    price: 6_000_000,
+    downPaymentRatio: 0.2,
+    annualInterestRate: 0.035,
+    loanYears: 30,
+    offPlanMonths: 5,
+    furnitureMovingCost: 0,
+    newHandoverMiscCost: 0,
+    annualSalariesTax: 0,
+  });
+  const withExpensesEv = evaluateScenario({
+    propertyType: 'new',
+    price: 6_000_000,
+    downPaymentRatio: 0.2,
+    annualInterestRate: 0.035,
+    loanYears: 30,
+    offPlanMonths: 5,
+    furnitureMovingCost: 100_000,
+    newHandoverMiscCost: 20_000,
+    annualSalariesTax: 40_000,
+  });
+  assert.equal(withExpensesEv.upfront.total - baseEv.upfront.total, 120_000);
+  assert.equal(withExpensesEv.dsr, baseEv.dsr); // Salaries tax does not alter DSR
+  assert.equal(withExpensesEv.monthlyRatesAndRent, 1_200);
+  assert.ok(Math.abs(baseEv.monthlyCashflowPostMoveIn - withExpensesEv.monthlyCashflowPostMoveIn - 40_000 / 12) < 0.01);
+
+  // Old property ignores newHandoverMiscCost even if passed
+  const oldEv = evaluateScenario({
+    propertyType: 'old',
+    price: 6_000_000,
+    downPaymentRatio: 0.2,
+    furnitureMovingCost: 100_000,
+    newHandoverMiscCost: 20_000,
+  });
+  assert.equal(oldEv.upfront.furnitureMovingCost, 100_000);
+  assert.equal(oldEv.upfront.newHandoverMiscCost, 0);
+
+  // 3. Page 1 simulateRentVsBuy & buildSavingsLadder include furniture + newHandoverMisc + rates & gov rent
+  const simNoExtra = simulateRentVsBuy({ targetPrice: 6_000_000, downPaymentRatio: 0.2, horizonYears: 30 });
+  const simExtra = simulateRentVsBuy({
+    targetPrice: 6_000_000,
+    downPaymentRatio: 0.2,
+    horizonYears: 30,
+    furnitureMovingCost: 100_000,
+    newHandoverMiscCost: 20_000,
+  });
+  assert.equal(simExtra.newProp.upfront.total - simNoExtra.newProp.upfront.total, 120_000);
+  assert.equal(simExtra.oldProp.upfront.total - simNoExtra.oldProp.upfront.total, 100_000);
+  assert.equal(simExtra.newProp.monthlyRatesAndRent, 1_200);
+  assert.equal(simExtra.newProp.yearly[0].cumulativeRatesAndRentPaid, 14_400);
+
+  const ladder = buildSavingsLadder({
+    prices: [6_000_000],
+    downPaymentRatio: 0.2,
+    furnitureMovingCost: 100_000,
+    newHandoverMiscCost: 20_000,
+  });
+  const ladderBase = buildSavingsLadder({ prices: [6_000_000], downPaymentRatio: 0.2 });
+  assert.equal(ladder[0].newRequired - ladderBase[0].newRequired, 120_000);
+  assert.equal(ladder[0].oldRequired - ladderBase[0].oldRequired, 100_000);
+});
+

@@ -1,5 +1,6 @@
 import {
   calculateHKEmployeeMpf,
+  calculateHKMonthlyRatesAndRent,
   calculateHKStampDuty,
   calculateOffPlanMonths,
   getHkmcMipRates,
@@ -13,13 +14,13 @@ import {
   recommendPriceBySavings,
   formatHKD,
   formatWan,
-} from './calc.js?v=20261213l';
+} from './calc.js?v=20261213m';
 import {
   renderRentVsBuyChart,
   renderSavingsLadderChart,
   renderCashflowChart,
   renderLtvComparisonChart,
-} from './charts.js?v=20261213a';
+} from './charts.js?v=20261213m';
 
 const STORAGE_KEY = 'hk_buying_house_planner_v1';
 
@@ -62,6 +63,8 @@ const DEFAULT_STATE = {
   p2AutoDp: true,
   p2ManualDpPct: 30,
   p2LegalFee: 10_000,
+  p2FurnitureCost: 100_000,
+  p2NewHandoverCost: 20_000,
   p2FireRate: 0.0003,
   p2NewCommPct: 0,
   p2OldCommPct: 1,
@@ -74,8 +77,10 @@ const DEFAULT_STATE = {
   p2AnnualInsurance: 10_877.77,
   p2Mpf: 1_500,
   p2UserGross: 56_000,
+  p2UserTax: 20_000,
   p2PartnerMpf: 1_500,
   p2PartnerGross: 38_000,
+  p2PartnerTax: 20_000,
   p2PartnerNet: 36_500,
   p2EntryDate: DEFAULT_ENTRY_DATE,
   p2KeyDate: DEFAULT_KEY_DATE,
@@ -141,11 +146,13 @@ function getHouseholdNumbers() {
   const totalNet = userNet + partnerNet;
   const currentRent = state.p2IsRentingNow ? state.monthlyRent : 0;
   const monthlyIns = state.p2AnnualInsurance / 12;
+  const annualTax = Math.max(0, state.p2UserTax || 0) + Math.max(0, state.p2PartnerTax || 0);
+  const monthlyTax = annualTax / 12;
   const monthlySavingsCapacity = Math.max(
     0,
-    totalNet - currentRent - state.p2MonthlyLiving - state.p2MonthlyChildcare - monthlyIns - state.p2OtherDebt
+    totalNet - currentRent - state.p2MonthlyLiving - state.p2MonthlyChildcare - monthlyIns - monthlyTax - state.p2OtherDebt
   );
-  return { userMpf, partnerMpf, userNet, partnerNet, totalNet, monthlyIns, monthlySavingsCapacity };
+  return { userMpf, partnerMpf, userNet, partnerNet, totalNet, monthlyIns, annualTax, monthlyTax, monthlySavingsCapacity };
 }
 
 /* ==================== DOM BINDING ==================== */
@@ -215,11 +222,19 @@ function syncInputsFromState() {
   setVal('p2-offplan', state.p2OffPlanMonths);
   setVal('p2-offplan-target-savings', state.p2OffPlanTargetSavings);
   setVal('p2-legal', state.p2LegalFee);
+  setVal('p2-furniture-cost', state.p2FurnitureCost);
+  setVal('p2-new-handover-cost', state.p2NewHandoverCost);
   const hh = getHouseholdNumbers();
   setVal('p2-user-gross', state.p2UserGross);
   setVal('p2-mpf', hh.userMpf);
   setVal('p2-partner-gross', state.p2PartnerGross);
   setVal('p2-partner-mpf', hh.partnerMpf);
+  setVal('p2-user-tax', state.p2UserTax);
+  setVal('p2-partner-tax', state.p2PartnerTax);
+  const taxMonthlyEl = document.getElementById('p2-tax-monthly');
+  if (taxMonthlyEl) {
+    taxMonthlyEl.textContent = `合計月均約 ${formatHKD(hh.monthlyTax)} / 月（計入每月儲蓄，不扣減 DSR 入息）`;
+  }
   setVal('p2-is-renting', state.p2IsRentingNow);
   setVal('p2-living', state.p2MonthlyLiving);
   setVal('p2-childcare', state.p2MonthlyChildcare);
@@ -363,8 +378,12 @@ function setupEventListeners() {
   bindInput('p2-payment-method', 'p2PaymentMethod', String);
   bindInput('p2-offplan-target-savings', 'p2OffPlanTargetSavings');
   bindInput('p2-legal', 'p2LegalFee');
+  bindInput('p2-furniture-cost', 'p2FurnitureCost');
+  bindInput('p2-new-handover-cost', 'p2NewHandoverCost');
   bindInput('p2-user-gross', 'p2UserGross');
   bindInput('p2-partner-gross', 'p2PartnerGross');
+  bindInput('p2-user-tax', 'p2UserTax');
+  bindInput('p2-partner-tax', 'p2PartnerTax');
   bindInput('p2-is-renting', 'p2IsRentingNow');
   bindInput('p2-living', 'p2MonthlyLiving');
   bindInput('p2-childcare', 'p2MonthlyChildcare');
@@ -579,6 +598,8 @@ function renderPage1() {
     oldRenovation: state.p1OldRenovation,
     newRenovationCost: state.p1NewRenoCost,
     oldRenovationCost: state.p1OldRenoCost,
+    furnitureMovingCost: state.p2FurnitureCost,
+    newHandoverMiscCost: state.p2NewHandoverCost,
     mipRate: null,
     newRebateRate: state.p2NewRebatePct / 100,
   };
@@ -593,6 +614,7 @@ function renderPage1() {
     monthlyLiving: state.p2MonthlyLiving,
     monthlyChildcare: state.p2MonthlyChildcare,
     annualInsurance: state.p2AnnualInsurance,
+    annualSalariesTax: hh.annualTax,
     monthlyMaintenance: state.p1MonthlyMaint,
     downPaymentRatio: state.p1DownPaymentRatio,
     safetyBuffer: state.p1Buffer,
@@ -606,6 +628,8 @@ function renderPage1() {
     oldRenovation: state.p1OldRenovation,
     newRenovationCost: state.p1NewRenoCost,
     oldRenovationCost: state.p1OldRenoCost,
+    furnitureMovingCost: state.p2FurnitureCost,
+    newHandoverMiscCost: state.p2NewHandoverCost,
     mipRate: null,
   });
 
@@ -624,6 +648,8 @@ function renderPage1() {
     oldRenovation: state.p1OldRenovation,
     newRenovationCost: state.p1NewRenoCost,
     oldRenovationCost: state.p1OldRenoCost,
+    furnitureMovingCost: state.p2FurnitureCost,
+    newHandoverMiscCost: state.p2NewHandoverCost,
     safetyBuffer: state.p1Buffer,
   });
 
@@ -714,12 +740,12 @@ function renderPage1() {
     <div class="kpi-card">
       <div class="kpi-label">「息平過租」月供轉捩點</div>
       <div class="kpi-value num text-primary">${sunkParityPmt > 0 ? `${formatHKD(sunkParityPmt)} / 月` : '不適用'}</div>
-      <div class="kpi-sub">對應樓價約 ${formatWan(threshold.sunkParity.price)}（利息+管理費 ≤ 月租）</div>
+      <div class="kpi-sub">對應樓價約 ${formatWan(threshold.sunkParity.price)}（利息+管理費+差餉地租 ≤ 月租）</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">新樓轉租為買平衡點</div>
       <div class="kpi-value num ${newBE && newBE <= 8 ? 'text-success' : 'text-primary'}">${beTextNew}</div>
-      <div class="kpi-sub">首月利息 ${formatHKD(sim.newProp.firstMonthInterest)} + 管理費 ${formatHKD(state.p1MonthlyMaint)} vs 月租 ${formatHKD(state.monthlyRent)}</div>
+      <div class="kpi-sub">首月利息 ${formatHKD(sim.newProp.firstMonthInterest)} + 管理費 ${formatHKD(state.p1MonthlyMaint)} + 差餉地租 ${formatHKD(sim.newProp.monthlyRatesAndRent)} vs 月租 ${formatHKD(state.monthlyRent)}</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">現有儲蓄可買最高新樓</div>
@@ -755,7 +781,8 @@ function renderPage1() {
           <div class="info-tooltip-title">每月消耗成本組成</div>
           <div class="info-tooltip-row"><span>基本按揭首月利息</span><span class="num">${formatHKD(item.baseLoanInterest)}</span></div>
           ${item.needsMip ? `<div class="info-tooltip-row"><span>按揭保險費首月息 <small>(按保 ${formatHKD(item.mipPremium)})</small></span><span class="num">+ ${formatHKD(item.mipLoanInterest)}</span></div>` : ''}
-          <div class="info-tooltip-row"><span>管理費及差餉</span><span class="num">+ ${formatHKD(item.monthlyMaintenance)}</span></div>
+          <div class="info-tooltip-row"><span>每月管理費/雜費</span><span class="num">+ ${formatHKD(item.monthlyMaintenance)}</span></div>
+          <div class="info-tooltip-row"><span>每月差餉及地租 <small>(自動)</small></span><span class="num">+ ${formatHKD(item.monthlyRatesAndRent)}</span></div>
           <div class="info-tooltip-row info-tooltip-total"><span>合計</span><span class="num">${formatHKD(item.monthlySunkCost)}</span></div>
         </div>
       </span>
@@ -787,7 +814,9 @@ function renderPage1() {
           <div class="info-tooltip-row"><span>每月生活費</span><span class="num">− ${formatHKD(state.p2MonthlyLiving)}</span></div>
           <div class="info-tooltip-row"><span>每月育兒開支</span><span class="num">− ${formatHKD(state.p2MonthlyChildcare)}</span></div>
           <div class="info-tooltip-row"><span>每月管理費/雜費</span><span class="num">− ${formatHKD(item.monthlyMaintenance)}</span></div>
+          <div class="info-tooltip-row"><span>每月差餉及地租 <small>(自動)</small></span><span class="num">− ${formatHKD(item.monthlyRatesAndRent)}</span></div>
           <div class="info-tooltip-row"><span>每月攤分保費 <small>(年費÷12)</small></span><span class="num">− ${formatHKD(hh.monthlyIns)}</span></div>
+          ${item.monthlyTax > 0 ? `<div class="info-tooltip-row"><span>每月薪俸稅 <small>(年稅÷12)</small></span><span class="num">− ${formatHKD(item.monthlyTax)}</span></div>` : ''}
           ${state.p2OtherDebt > 0 ? `<div class="info-tooltip-row"><span>其他每月債務</span><span class="num">− ${formatHKD(state.p2OtherDebt)}</span></div>` : ''}
           <div class="info-tooltip-row info-tooltip-total" style="color:${item.postMoveInSurplus >= 0 ? '#4ade80' : '#f87171'}"><span>入伙後月儲蓄（免交租）</span><span class="num">${formatHKD(item.postMoveInSurplus)}</span></div>
         </div>
@@ -800,11 +829,11 @@ function renderPage1() {
         : '';
 
     const sunkLabel = rec.needsMip
-      ? '消耗成本（息+按揭保險費+管理費）'
-      : '消耗成本（息+管理費）';
+      ? '消耗成本（息+按保+管理費+差餉）'
+      : '消耗成本（息+管理費+差餉）';
     const interestDetail = rec.needsMip
-      ? `首月息(含按揭保險費) ${formatHKD(rec.firstMonthInterest)} + 管理費 ${formatHKD(state.p1MonthlyMaint)}`
-      : `首月息 ${formatHKD(rec.firstMonthInterest)} + 管理費 ${formatHKD(state.p1MonthlyMaint)}`;
+      ? `首月息(含按保) ${formatHKD(rec.firstMonthInterest)} + 管理費 ${formatHKD(state.p1MonthlyMaint)} + 差餉地租 ${formatHKD(rec.monthlyRatesAndRent)}`
+      : `首月息 ${formatHKD(rec.firstMonthInterest)} + 管理費 ${formatHKD(state.p1MonthlyMaint)} + 差餉地租 ${formatHKD(rec.monthlyRatesAndRent)}`;
 
     return `
       <div class="compare-card ${cardClass}">
@@ -840,6 +869,8 @@ function renderPage1() {
           <li><span style="padding-left:12px;color:var(--text-muted);">└ 火險</span><span class="num">${formatHKD(rec.fireInsurance)}</span></li>
           ${rec.commission > 0 ? `<li><span style="padding-left:12px;color:var(--text-muted);">└ 地產經紀佣金 (1%)</span><span class="num">${formatHKD(rec.commission)}</span></li>` : ''}
           ${rec.renovationCost > 0 ? `<li><span style="padding-left:12px;color:var(--text-muted);">└ 額外裝修預算</span><span class="num">${formatHKD(rec.renovationCost)}</span></li>` : ''}
+          ${rec.furnitureMovingCost > 0 ? `<li><span style="padding-left:12px;color:var(--text-muted);">└ 傢俬、家電及搬屋費</span><span class="num">${formatHKD(rec.furnitureMovingCost)}</span></li>` : ''}
+          ${rec.newHandoverMiscCost > 0 ? `<li><span style="padding-left:12px;color:var(--text-muted);">└ 新樓收樓雜費</span><span class="num">${formatHKD(rec.newHandoverMiscCost)}</span></li>` : ''}
           <li><span>買入後餘下儲蓄</span><strong class="num" style="color:var(--success)">${formatHKD(rec.remainingSavings)}</strong></li>
           <li><span>推薦依據 / 主要限制</span><span class="num" style="font-size:0.8rem;">${rec.recommendationReason}（限制：${rec.bindingConstraint}）</span></li>
           ${alt90Note}
@@ -925,6 +956,7 @@ function renderPage1() {
             <div class="info-tooltip-row"><span>前期雜費及按保費</span><span class="num">${formatHKD(r.upfrontSunkCosts)}</span></div>
             <div class="info-tooltip-row"><span>累積按揭利息</span><span class="num">+ ${formatHKD(r.cumulativeInterestPaid)}</span></div>
             <div class="info-tooltip-row"><span>累積管理費（年增 2%）</span><span class="num">+ ${formatHKD(r.cumulativeMaintenancePaid)}</span></div>
+            <div class="info-tooltip-row"><span>累積差餉及地租（自動）</span><span class="num">+ ${formatHKD(r.cumulativeRatesAndRentPaid)}</span></div>
             <div class="info-tooltip-row info-tooltip-total"><span>買樓累積消耗成本</span><span class="num">${formatHKD(r.cumulativeBuySunkCost)}</span></div>
           </div>
         </span>
@@ -995,7 +1027,7 @@ function renderPage1() {
                 <span class="info-tooltip-icon">?</span>
                 <div class="info-tooltip-box" role="tooltip">
                   <div class="info-tooltip-title">買樓累積消耗成本公式</div>
-                  <div>前期非本金開支（印花稅 + 律師費 + 火險 + 佣金 + 裝修 − 回贈 + 按保費）+ 累積按揭利息 + 累積管理費（按每年 +2% 通脹）</div>
+                  <div>前期非本金開支（印花稅 + 律師費 + 火險 + 佣金 + 裝修 + 傢俬搬屋 + 新樓收樓雜費 − 回贈 + 按保費）+ 累積按揭利息 + 累積管理費（按每年 +2% 通脹）+ 累積差餉及地租（自動）</div>
                 </div>
               </span>
             </th>
@@ -1005,7 +1037,7 @@ function renderPage1() {
                 <span class="info-tooltip-icon">?</span>
                 <div class="info-tooltip-box" role="tooltip">
                   <div class="info-tooltip-title">租樓手頭累積現金公式</div>
-                  <div>初始本金（省下的買樓淨前期現金）+ 累積每月供租差額（買樓月供＋管理費 − 月租）${state.p1InvestToggle ? `+ 累積年化 ${state.p1InvestRate}% 投資複息回報` : '（不作投資，純現金儲蓄）'}</div>
+                  <div>初始本金（省下的買樓淨前期現金）+ 累積每月供租差額（買樓月供＋管理費＋差餉地租 − 月租）${state.p1InvestToggle ? `+ 累積年化 ${state.p1InvestRate}% 投資複息回報` : '（不作投資，純現金儲蓄）'}</div>
                 </div>
               </span>
             </th>
@@ -1097,6 +1129,8 @@ function getPage2BaseParams(type) {
       : state.p1OldRenovation
       ? state.p1OldRenoCost
       : 0,
+    furnitureMovingCost: state.p2FurnitureCost,
+    newHandoverMiscCost: isNew ? state.p2NewHandoverCost : 0,
     mipRate: null,
     mipPaymentMode: state.p2MipMode,
     annualInterestRate: state.p1InterestRate / 100,
@@ -1107,6 +1141,7 @@ function getPage2BaseParams(type) {
     monthlyChildcare: state.p2MonthlyChildcare,
     monthlyMaintenance: state.p1MonthlyMaint,
     annualInsurance: state.p2AnnualInsurance,
+    annualSalariesTax: hh.annualTax,
     includeInsuranceInCashflow: true,
     familySavings: state.familySavings,
     householdNetIncome: hh.totalNet,
@@ -1174,8 +1209,8 @@ function renderCompareCard(title, badgeClass, cardClass, ev, strategyNote) {
           <span class="num">${formatHKD(ev.upfront.stampDuty)}</span>
         </li>
         <li>
-          <span>律師費 + 火險${ev.upfront.commission > 0 ? ' + 經紀佣金' : ''}${ev.upfront.renovationCost > 0 ? ' + 舊樓裝修' : ''}</span>
-          <span class="num">${formatHKD(ev.upfront.legalFee + ev.upfront.fireInsurance + ev.upfront.commission + ev.upfront.renovationCost)}</span>
+          <span>律師費 + 火險${ev.upfront.commission > 0 ? ' + 經紀佣金' : ''}${ev.upfront.renovationCost > 0 ? ' + 裝修' : ''}${ev.upfront.furnitureMovingCost > 0 ? ' + 傢俬搬屋' : ''}${ev.upfront.newHandoverMiscCost > 0 ? ' + 收樓雜費' : ''}</span>
+          <span class="num">${formatHKD(ev.upfront.legalFee + ev.upfront.fireInsurance + ev.upfront.commission + ev.upfront.renovationCost + ev.upfront.furnitureMovingCost + ev.upfront.newHandoverMiscCost)}</span>
         </li>
         ${ev.mip.needsMip ? `
         <li>
@@ -1312,6 +1347,15 @@ function renderPage2() {
   const mipRowEl = document.getElementById('p2-mip-row');
   if (mipRowEl) mipRowEl.style.display = activeNeedsMip ? '' : 'none';
 
+  // Auto-calculated monthly rates & government rent based on active price
+  const activeRatesPrice = isPage1Active ? state.p1TargetPrice : focusEval.price;
+  const activeRatesInfo = calculateHKMonthlyRatesAndRent(activeRatesPrice);
+  setVal('p2-rates-rent', activeRatesInfo.monthlyTotal);
+  const ratesHintEl = document.getElementById('p2-rates-rent-hint');
+  if (ratesHintEl) {
+    ratesHintEl.textContent = `按 ${formatWan(activeRatesPrice)} 估值 3% 年租 × 8%（5%差餉 + 3%地租）÷ 12 自動計算`;
+  }
+
   // Compare 70% LTV vs 90% LTV total outlay difference (directly answering Excel note!)
   const ev70 = focusPlan.allOptions.find((o) => Math.abs(o.ltv - 0.7) < 0.01);
   const ev90 = focusPlan.allOptions.find((o) => Math.abs(o.ltv - 0.9) < 0.01);
@@ -1336,7 +1380,9 @@ function renderPage2() {
     living: state.p2MonthlyLiving,
     childcare: state.p2MonthlyChildcare,
     insurance: hh.monthlyIns,
+    tax: hh.monthlyTax,
     maintenance: state.p1MonthlyMaint,
+    ratesAndRent: focusEval.monthlyRatesAndRent,
     mortgage: focusEval.monthlyPayment,
     offPlanMortgage: focusEval.offPlanMortgagePayment,
     isRentingNow: state.p2IsRentingNow,
@@ -1434,6 +1480,8 @@ function renderPage2() {
             <div class="info-tooltip-row"><span>火險</span><span class="num">+ ${formatHKD(r.upfront.fireInsurance)}</span></div>
             ${r.upfront.commission > 0 ? `<div class="info-tooltip-row"><span>地產經紀佣金</span><span class="num">+ ${formatHKD(r.upfront.commission)}</span></div>` : ''}
             ${r.upfront.renovationCost > 0 ? `<div class="info-tooltip-row"><span>額外裝修預算</span><span class="num">+ ${formatHKD(r.upfront.renovationCost)}</span></div>` : ''}
+            ${r.upfront.furnitureMovingCost > 0 ? `<div class="info-tooltip-row"><span>傢俬、家電及搬屋費</span><span class="num">+ ${formatHKD(r.upfront.furnitureMovingCost)}</span></div>` : ''}
+            ${r.upfront.newHandoverMiscCost > 0 ? `<div class="info-tooltip-row"><span>新樓收樓雜費</span><span class="num">+ ${formatHKD(r.upfront.newHandoverMiscCost)}</span></div>` : ''}
             ${r.upfront.mipUpfront > 0 ? `<div class="info-tooltip-row"><span>${state.p2MipMode === 'annual' ? '按保費（首年年繳）' : '按保費（一筆過自付）'}</span><span class="num">+ ${formatHKD(r.upfront.mipUpfront)}</span></div>` : ''}
             <div class="info-tooltip-row info-tooltip-total"><span>前期總開支</span><span class="num">${formatHKD(r.upfront.total)}</span></div>
           </div>
@@ -1493,7 +1541,9 @@ function renderPage2() {
             <div class="info-tooltip-row"><span>每月生活費</span><span class="num">− ${formatHKD(focusBase.monthlyLiving)}</span></div>
             <div class="info-tooltip-row"><span>每月育兒開支</span><span class="num">− ${formatHKD(focusBase.monthlyChildcare)}</span></div>
             <div class="info-tooltip-row"><span>每月管理費/雜費</span><span class="num">− ${formatHKD(r.monthlyMaintenance)}</span></div>
+            <div class="info-tooltip-row"><span>每月差餉及地租 <small>(自動)</small></span><span class="num">− ${formatHKD(r.monthlyRatesAndRent)}</span></div>
             <div class="info-tooltip-row"><span>每月攤分保費 <small>(年費÷12)</small></span><span class="num">− ${formatHKD(r.monthlyInsurance)}</span></div>
+            ${r.monthlyTax > 0 ? `<div class="info-tooltip-row"><span>每月薪俸稅 <small>(年稅÷12)</small></span><span class="num">− ${formatHKD(r.monthlyTax)}</span></div>` : ''}
             ${r.monthlyAnnualMip > 0 ? `<div class="info-tooltip-row"><span>每年繳交按保費 <small>(÷12)</small></span><span class="num">− ${formatHKD(r.monthlyAnnualMip)}</span></div>` : ''}
             ${focusBase.otherMonthlyDebt > 0 ? `<div class="info-tooltip-row"><span>其他每月債務</span><span class="num">− ${formatHKD(focusBase.otherMonthlyDebt)}</span></div>` : ''}
             <div class="info-tooltip-row info-tooltip-total" style="color:${r.monthlyCashflowPostMoveIn >= 0 ? '#4ade80' : '#f87171'}"><span>入伙後月儲蓄（免交租）</span><span class="num">${formatHKD(r.monthlyCashflowPostMoveIn)}</span></div>
@@ -1517,6 +1567,7 @@ function renderPage2() {
                   ${r.rentDuringOffPlan > 0 ? `<div class="info-tooltip-row"><span>現時月租</span><span class="num">− ${formatHKD(r.rentDuringOffPlan)}</span></div>` : ''}
                   <div class="info-tooltip-row"><span>每月生活費</span><span class="num">− ${formatHKD(focusBase.monthlyLiving)}</span></div>
                   <div class="info-tooltip-row"><span>每月育兒開支</span><span class="num">− ${formatHKD(focusBase.monthlyChildcare)}</span></div>
+                  ${r.monthlyTax > 0 ? `<div class="info-tooltip-row"><span>每月薪俸稅 <small>(年稅÷12)</small></span><span class="num">− ${formatHKD(r.monthlyTax)}</span></div>` : ''}
                   <div class="info-tooltip-row"><span>買後餘額 ÷ 樓花期 <small>(${formatHKD(r.cashAfterUpfront)}÷${r.effectiveOffPlan})</small></span><span class="num">${balancePerMonth >= 0 ? '+ ' : '− '}${formatHKD(Math.abs(balancePerMonth))}</span></div>
                   <div class="info-tooltip-row info-tooltip-total" style="color:${r.passOffPlanSavings ? '#4ade80' : '#fbbf24'}"><span>樓花期內月儲蓄 (${r.passOffPlanSavings ? '>' : '≤'} 目標 ${formatHKD(r.offPlanTargetMonthlySavings)})</span><span class="num">${formatHKD(r.offPlanMonthlySavings)}</span></div>
                 </div>

@@ -21,6 +21,27 @@ export function calculateHKEmployeeMpf(monthlyGross) {
 }
 
 /**
+ * Estimate Hong Kong monthly Rates (差餉 5%) + Government Rent (地租 3%) = 8% of estimated Rateable Value.
+ * Uses estimated annual rental yield of 3% of property price (RV = price * 3%),
+ * giving monthly = price * 0.03 * 0.08 / 12 = price * 0.0002 (e.g. $6M -> $1,200/month).
+ */
+export function calculateHKMonthlyRatesAndRent(price) {
+  const p = Math.max(0, Number(price) || 0);
+  const annualRateableValue = p * 0.03;
+  const annualRates = annualRateableValue * 0.05;
+  const annualGovRent = annualRateableValue * 0.03;
+  const annualTotal = annualRates + annualGovRent;
+  const monthlyTotal = annualTotal / 12;
+  return {
+    annualRateableValue: Math.round(annualRateableValue),
+    annualRates: Math.round(annualRates),
+    annualGovRent: Math.round(annualGovRent),
+    annualTotal: Math.round(annualTotal),
+    monthlyTotal: Math.round(monthlyTotal),
+  };
+}
+
+/**
  * Calculate Hong Kong Ad Valorem Stamp Duty (AVD) for residential property.
  * Effective 26 February 2026 (Part 1 of Scale 1 & Scale 2).
  * Rounded up to nearest HK$1 per IRD rules.
@@ -311,12 +332,16 @@ export function calculateUpfrontCosts({
   fireInsuranceRate = 0.0003,
   commissionRate = 0,
   renovationCost = 0,
+  furnitureMovingCost = 0,
+  newHandoverMiscCost = 0,
   mipUpfront = 0,
 }) {
   const downPayment = price * downPaymentRatio;
   const stampDutyObj = calculateHKStampDuty(price);
   const fireInsurance = price * fireInsuranceRate;
   const commission = price * commissionRate;
+  const safeFurniture = Math.max(0, Number(furnitureMovingCost) || 0);
+  const safeHandoverMisc = Math.max(0, Number(newHandoverMiscCost) || 0);
   const total =
     downPayment +
     stampDutyObj.amount +
@@ -324,6 +349,8 @@ export function calculateUpfrontCosts({
     fireInsurance +
     commission +
     renovationCost +
+    safeFurniture +
+    safeHandoverMisc +
     mipUpfront;
 
   return {
@@ -335,6 +362,8 @@ export function calculateUpfrontCosts({
     fireInsurance,
     commission,
     renovationCost,
+    furnitureMovingCost: safeFurniture,
+    newHandoverMiscCost: safeHandoverMisc,
     mipUpfront,
     total,
   };
@@ -367,6 +396,8 @@ export function evaluateScenario({
   commissionRate = 0,
   rebateRate = 0,
   renovationCost = 0,
+  furnitureMovingCost = 0,
+  newHandoverMiscCost = 0,
   mipRate = null,
   mipPaymentMode = 'finance', // 'finance' (一筆過加借) | 'lumpSum' (一筆過自付) | 'annual' (每年自付)
   mipDiscount = 1.0,
@@ -379,6 +410,7 @@ export function evaluateScenario({
   monthlyChildcare = 5_000,
   monthlyMaintenance = 2_500,
   annualInsurance = 10_877.77,
+  annualSalariesTax = 0,
   includeInsuranceInCashflow = true,
   familySavings = 1_475_301,
   householdNetIncome = 91_000,
@@ -436,6 +468,8 @@ export function evaluateScenario({
     fireInsuranceRate,
     commissionRate,
     renovationCost,
+    furnitureMovingCost,
+    newHandoverMiscCost: isNew ? newHandoverMiscCost : 0,
     mipUpfront,
   });
 
@@ -449,8 +483,11 @@ export function evaluateScenario({
 
   // Monthly expenses
   const monthlyInsurance = includeInsuranceInCashflow ? annualInsurance / 12 : 0;
+  const monthlyTax = Math.max(0, Number(annualSalariesTax) || 0) / 12;
+  const ratesAndRent = calculateHKMonthlyRatesAndRent(price);
+  const monthlyRatesAndRent = ratesAndRent.monthlyTotal;
   const baseMonthlyExpenses =
-    monthlyLiving + monthlyChildcare + monthlyInsurance + otherMonthlyDebt + monthlyAnnualMip;
+    monthlyLiving + monthlyChildcare + monthlyInsurance + monthlyTax + otherMonthlyDebt + monthlyAnnualMip;
 
   // During off-plan period (if new property & currently renting)
   const rentDuringOffPlan = isRentingNow && effectiveOffPlan > 0 ? monthlyRent : 0;
@@ -458,9 +495,9 @@ export function evaluateScenario({
   const monthlyCashflowOffPlan =
     householdNetIncome - offPlanMortgagePayment - rentDuringOffPlan - baseMonthlyExpenses;
 
-  // After moving in (no more rent, management fee applies)
+  // After moving in (no more rent, management fee + rates & gov rent apply)
   const monthlyCashflowPostMoveIn =
-    householdNetIncome - monthlyPayment - baseMonthlyExpenses - monthlyMaintenance;
+    householdNetIncome - monthlyPayment - baseMonthlyExpenses - monthlyMaintenance - monthlyRatesAndRent;
 
   // Projected cash balance at handover (after off-plan period + cash rebate)
   const cashAtHandover =
@@ -468,14 +505,15 @@ export function evaluateScenario({
     (effectiveOffPlan > 0 ? monthlyCashflowOffPlan * effectiveOffPlan : 0) +
     cashRebate;
 
-  // Off-plan monthly savings: 家庭總入息 - 按揭每月供款額 - 租金 - 生活費 - 育兒開支 + 戶口餘額/樓花期
+  // Off-plan monthly savings: 家庭總入息 - 按揭每月供款額 - 租金 - 生活費 - 育兒開支 - 月均薪俸稅 + 戶口餘額/樓花期
   const offPlanMonthlySavings =
     effectiveOffPlan > 0
       ? householdNetIncome -
         offPlanMortgagePayment -
         rentDuringOffPlan -
         monthlyLiving -
-        monthlyChildcare +
+        monthlyChildcare -
+        monthlyTax +
         cashAfterUpfront / effectiveOffPlan
       : null;
   const safeOffPlanTarget = Math.max(0, Number(offPlanTargetMonthlySavings) || 0);
@@ -558,6 +596,9 @@ export function evaluateScenario({
     mipAnnual,
     monthlyAnnualMip,
     monthlyMaintenance,
+    monthlyTax,
+    monthlyRatesAndRent,
+    ratesAndRent,
     totalLoan,
     monthlyPayment,
     baseMonthlyPayment,
@@ -722,9 +763,13 @@ export function simulateRentVsBuy({
   oldRenovation = true,
   newRenovationCost = 150_000,
   oldRenovationCost = 300_000,
+  furnitureMovingCost = 0,
+  newHandoverMiscCost = 0,
   mipRate = null,
   newRebateRate = 0.01,
 }) {
+  const monthlyRatesAndRent = calculateHKMonthlyRatesAndRent(targetPrice).monthlyTotal;
+
   const simulateBuy = (type) => {
     const isNew = type === 'new';
     const commRate = isNew ? (newCommission ? 0.01 : 0) : (oldCommission ? 0.01 : 0);
@@ -746,6 +791,8 @@ export function simulateRentVsBuy({
       fireInsuranceRate,
       commissionRate: commRate,
       renovationCost: renoCost,
+      furnitureMovingCost,
+      newHandoverMiscCost: isNew ? newHandoverMiscCost : 0,
       mipUpfront: 0,
     });
 
@@ -762,12 +809,14 @@ export function simulateRentVsBuy({
     let cumulativeInterestPaid = 0;
     let cumulativePrincipalPaid = 0;
     let cumulativeMaintenancePaid = 0;
+    let cumulativeRatesAndRentPaid = 0;
     let cumulativeMonthlyDiff = 0;
     let cumulativeInvestReturn = 0;
     const upfrontSunkCosts =
       Math.max(0, netUpfrontCash - upfront.downPayment) + (mip.needsMip ? mip.netPremium : 0);
     let currentRent = monthlyRent;
     let currentMaintenance = monthlyMaintenance;
+    let currentRatesAndRent = monthlyRatesAndRent;
     let propertyValue = targetPrice;
 
     const yearly = [];
@@ -786,8 +835,9 @@ export function simulateRentVsBuy({
           payment = interest + principal;
         }
 
-        const buyerMonthlyOutflow = payment + currentMaintenance;
+        const buyerMonthlyOutflow = payment + currentMaintenance + currentRatesAndRent;
         cumulativeMaintenancePaid += currentMaintenance;
+        cumulativeRatesAndRentPaid += currentRatesAndRent;
         cumulativeBuyOutflow += buyerMonthlyOutflow;
         cumulativeRentPaid += currentRent;
 
@@ -808,7 +858,7 @@ export function simulateRentVsBuy({
       const renterNetWorth = renterPortfolio;
       const buyAdvantage = buyerNetWorth - renterNetWorth;
       const cumulativeBuySunkCost =
-        upfrontSunkCosts + cumulativeInterestPaid + cumulativeMaintenancePaid;
+        upfrontSunkCosts + cumulativeInterestPaid + cumulativeMaintenancePaid + cumulativeRatesAndRentPaid;
       const equityAtCost = Math.max(0, targetPrice - remainingLoan);
 
       if (breakevenYear === null && buyAdvantage >= 0) {
@@ -829,6 +879,7 @@ export function simulateRentVsBuy({
         cumulativeInterestPaid: Math.round(cumulativeInterestPaid),
         cumulativePrincipalPaid: Math.round(cumulativePrincipalPaid),
         cumulativeMaintenancePaid: Math.round(cumulativeMaintenancePaid),
+        cumulativeRatesAndRentPaid: Math.round(cumulativeRatesAndRentPaid),
         initialRenterCapital: Math.round(netUpfrontCash),
         cumulativeMonthlyDiff: Math.round(cumulativeMonthlyDiff),
         cumulativeInvestReturn: Math.round(cumulativeInvestReturn),
@@ -839,7 +890,7 @@ export function simulateRentVsBuy({
 
     // First-month interest vs rent ratio
     const firstMonthInterest = totalLoan * monthlyRate;
-    const sunkMonthlyBuyCost = firstMonthInterest + monthlyMaintenance;
+    const sunkMonthlyBuyCost = firstMonthInterest + monthlyMaintenance + monthlyRatesAndRent;
 
     return {
       type,
@@ -849,6 +900,7 @@ export function simulateRentVsBuy({
       totalLoan,
       monthlyPayment,
       firstMonthInterest,
+      monthlyRatesAndRent,
       sunkMonthlyBuyCost,
       breakevenYear,
       yearly,
@@ -877,6 +929,8 @@ export function buildSavingsLadder({
   oldRenovation = true,
   newRenovationCost = 150_000,
   oldRenovationCost = 300_000,
+  furnitureMovingCost = 0,
+  newHandoverMiscCost = 0,
   safetyBuffer = 0,
 }) {
   return prices.map((price) => {
@@ -887,6 +941,8 @@ export function buildSavingsLadder({
       fireInsuranceRate,
       commissionRate: newCommission ? 0.01 : 0,
       renovationCost: newRenovation ? newRenovationCost : 0,
+      furnitureMovingCost,
+      newHandoverMiscCost,
     });
     const oldUp = calculateUpfrontCosts({
       price,
@@ -895,6 +951,8 @@ export function buildSavingsLadder({
       fireInsuranceRate,
       commissionRate: oldCommission ? 0.01 : 0,
       renovationCost: oldRenovation ? oldRenovationCost : 0,
+      furnitureMovingCost,
+      newHandoverMiscCost: 0,
     });
 
     const newRequired = newUp.total + safetyBuffer;
@@ -966,8 +1024,9 @@ export function analyzeRentVsBuyThresholds(params) {
   let sunkParityMonthlyPayment = 0;
 
   if (monthlyRate > 0 && maxSunkInterest > 0) {
-    sunkParityLoan = maxSunkInterest / monthlyRate;
-    sunkParityPrice = sunkParityLoan / (ltv * mipMultiplier);
+    // Solve: price * ltv * mipMultiplier * monthlyRate + price * 0.0002 (rates & gov rent) = maxSunkInterest
+    sunkParityPrice = maxSunkInterest / (ltv * mipMultiplier * monthlyRate + 0.0002);
+    sunkParityLoan = sunkParityPrice * ltv * mipMultiplier;
     sunkParityMonthlyPayment = calculateMonthlyPayment(sunkParityLoan, annualInterestRate, loanYears);
   }
 
@@ -1286,6 +1345,7 @@ export function recommendPriceBySavings({
   monthlyLiving = 30_000,
   monthlyChildcare = 5_000,
   annualInsurance = 10_877.77,
+  annualSalariesTax = 0,
   monthlyMaintenance = 2_500,
   downPaymentRatio = 0.2,
   safetyBuffer = 150_000,
@@ -1299,14 +1359,18 @@ export function recommendPriceBySavings({
   oldRenovation = true,
   newRenovationCost = 150_000,
   oldRenovationCost = 300_000,
+  furnitureMovingCost = 0,
+  newHandoverMiscCost = 0,
   mipRate = null,
 }) {
   const monthlyRate = Math.max(0, annualInterestRate) / 12;
   const monthlyInsurance = Math.max(0, Number(annualInsurance) || 0) / 12;
+  const monthlyTax = Math.max(0, Number(annualSalariesTax) || 0) / 12;
   const fixedMonthlyExpenses =
     (Number(monthlyLiving) || 0) +
     (Number(monthlyChildcare) || 0) +
     monthlyInsurance +
+    monthlyTax +
     (Number(otherMonthlyDebt) || 0);
 
   const solveFor = (isNew, dpRatio) => {
@@ -1326,6 +1390,8 @@ export function recommendPriceBySavings({
         fireInsuranceRate,
         commissionRate: commRate,
         renovationCost: renoCost,
+        furnitureMovingCost,
+        newHandoverMiscCost: isNew ? newHandoverMiscCost : 0,
         mipUpfront: 0,
       });
       const baseLoan = price * effectiveLtv;
@@ -1338,10 +1404,11 @@ export function recommendPriceBySavings({
       const baseLoanInterest = baseLoan * monthlyRate;
       const mipLoanInterest = (mip.needsMip ? mip.netPremium : 0) * monthlyRate;
       const firstMonthInterest = baseLoanInterest + mipLoanInterest;
-      const monthlySunkCost = firstMonthInterest + monthlyMaintenance;
+      const monthlyRatesAndRent = calculateHKMonthlyRatesAndRent(price).monthlyTotal;
+      const monthlySunkCost = firstMonthInterest + monthlyMaintenance + monthlyRatesAndRent;
       const dsr = householdIncome > 0 ? (monthlyPayment + otherMonthlyDebt) / householdIncome : 1;
       const postMoveInSurplus =
-        householdIncome - monthlyPayment - fixedMonthlyExpenses - monthlyMaintenance;
+        householdIncome - monthlyPayment - fixedMonthlyExpenses - monthlyMaintenance - monthlyRatesAndRent;
 
       const passSavings = upfront.total + safetyBuffer <= currentSavings;
       const passIncome = householdIncome > 0 && dsr <= 0.5;
@@ -1359,6 +1426,7 @@ export function recommendPriceBySavings({
         baseLoanInterest,
         mipLoanInterest,
         firstMonthInterest,
+        monthlyRatesAndRent,
         monthlySunkCost,
         dsr,
         postMoveInSurplus,
@@ -1438,6 +1506,8 @@ export function recommendPriceBySavings({
       baseLoanInterest: Math.round(ev.baseLoanInterest),
       mipLoanInterest: Math.round(ev.mipLoanInterest),
       monthlyMaintenance: Math.round(monthlyMaintenance),
+      monthlyRatesAndRent: Math.round(ev.monthlyRatesAndRent),
+      monthlyTax: Math.round(monthlyTax),
       firstMonthInterest: Math.round(ev.firstMonthInterest),
       monthlySunkCost: Math.round(ev.monthlySunkCost),
       sunkSavingsVsRent: Math.round(monthlyRent - ev.monthlySunkCost),
@@ -1449,6 +1519,8 @@ export function recommendPriceBySavings({
       fireInsurance: Math.round(ev.upfront.fireInsurance),
       commission: Math.round(ev.upfront.commission),
       renovationCost: Math.round(ev.upfront.renovationCost),
+      furnitureMovingCost: Math.round(ev.upfront.furnitureMovingCost),
+      newHandoverMiscCost: Math.round(ev.upfront.newHandoverMiscCost),
       needsMip: ev.mip.needsMip,
       remainingSavings: Math.round(currentSavings - ev.upfront.total),
       bindingConstraint,

@@ -136,6 +136,24 @@
             </div>
           </div>
 
+          <div class="field">
+            <label for="p2-furniture-cost">傢俬、家電及搬屋費</label>
+            <div class="input-wrap has-prefix">
+              <span class="input-prefix">$</span>
+              <input type="number" id="p2-furniture-cost" min="0" step="10000" />
+            </div>
+            <div class="field-hint">新樓及舊樓均會計入前期置業開支</div>
+          </div>
+
+          <div class="field">
+            <label for="p2-new-handover-cost">新樓收樓雜費</label>
+            <div class="input-wrap has-prefix">
+              <span class="input-prefix">$</span>
+              <input type="number" id="p2-new-handover-cost" min="0" step="5000" />
+            </div>
+            <div class="field-hint">管理費按金、公契費、泥頭費、驗樓等（僅新樓）</div>
+          </div>
+
           <div class="form-group-title">家庭入息與儲蓄</div>
 
           <div class="field">
@@ -180,6 +198,24 @@
             </div>
           </div>
           <div class="field-hint" style="margin:-4px 0 10px;">MPF 自動計算：&lt;$7,100 免供 · 5% · 上限 $1,500/月</div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="p2-user-tax">用家年度薪俸稅</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-user-tax" min="0" step="1000" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="p2-partner-tax">伴侶年度薪俸稅</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-partner-tax" min="0" step="1000" />
+              </div>
+            </div>
+          </div>
+          <div class="field-hint" id="p2-tax-monthly" style="margin:-4px 0 10px;">合計月均約 $3,333 / 月（計入每月儲蓄，不扣減 DSR 入息）</div>
 
           <div class="field-row">
             <div class="field">
@@ -369,6 +405,14 @@
                   <input type="number" id="p1-buffer" min="0" step="50000" />
                 </div>
               </div>
+            </div>
+            <div class="field">
+              <label for="p2-rates-rent">每月差餉及地租 (自動計算)</label>
+              <div class="input-wrap has-prefix">
+                <span class="input-prefix">$</span>
+                <input type="number" id="p2-rates-rent" disabled />
+              </div>
+              <div class="field-hint" id="p2-rates-rent-hint">按樓價 3% 估算年租 × 8%（5%差餉 + 3%地租）÷ 12 自動計算</div>
             </div>
             <div class="field-row">
               <div class="field">
@@ -567,7 +611,7 @@
                         <span class="info-tooltip-icon">?</span>
                         <div class="info-tooltip-box" role="tooltip">
                           <div class="info-tooltip-title">前期總開支計算公式</div>
-                          <div>首期 + 從價印花稅 (AVD) + 律師費 + 火險 + 經紀佣金 + 額外裝修預算 + 一次付清按保費（如適用）</div>
+                          <div>首期 + 從價印花稅 (AVD) + 律師費 + 火險 + 經紀佣金 + 額外裝修預算 + 傢俬家電搬屋費 + 新樓收樓雜費（僅新樓）+ 一次付清按保費（如適用）</div>
                         </div>
                       </span>
                     </th>
@@ -609,7 +653,7 @@
                         <span class="info-tooltip-icon">?</span>
                         <div class="info-tooltip-box" role="tooltip">
                           <div class="info-tooltip-title">樓花期內月儲蓄計算公式</div>
-                          <div>家庭總入息 − 按揭每月供款額 − 租金 − 生活費 − 育兒開支 + 買後餘額 ÷ 樓花期</div>
+                          <div>家庭總入息 − 按揭每月供款額 − 租金 − 生活費 − 育兒開支 − 每月薪俸稅 + 買後餘額 ÷ 樓花期</div>
                           <div style="margin-top:4px;color:#94a3b8;font-size:0.72rem;">註：選用「建期」付款時，樓花期內毋須供款（按揭供款 = $0）。</div>
                         </div>
                       </span>
@@ -620,7 +664,7 @@
                         <span class="info-tooltip-icon">?</span>
                         <div class="info-tooltip-box" role="tooltip">
                           <div class="info-tooltip-title">入伙後月儲蓄計算公式</div>
-                          <div>家庭可用總月入 − 每月按揭供款 − 每月生活費 − 每月育兒開支 − 每月管理費/雜費 − 每月攤分保費（全年保費 ÷ 12）− 其他每月債務</div>
+                          <div>家庭可用總月入 − 每月按揭供款 − 每月生活費 − 每月育兒開支 − 每月管理費/雜費 − 每月差餉及地租（自動）− 每月攤分保費（全年保費 ÷ 12）− 每月薪俸稅（年度薪俸稅 ÷ 12）− 其他每月債務</div>
                           <div style="margin-top:4px;color:#94a3b8;font-size:0.72rem;">註：入伙後已無需交租；移至每列數字旁的「?」可查看該樓價的實際算式。</div>
                         </div>
                       </span>
@@ -908,6 +952,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261213l"></script>
+  <script type="module" src="js/app.js?v=20261213m"></script>
 </body>
 </html>
