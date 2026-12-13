@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   calculateHKEmployeeMpf,
   calculateHKStampDuty,
+  calculateOffPlanMonths,
   getMaxLtvRule,
   calculateMonthlyPayment,
   evaluateScenario,
@@ -137,7 +138,7 @@ test('Renovation toggles zero out renovation costs when disabled', () => {
   assert.equal(ladderWithOldReno[0].oldRequired - ladderWithoutOldReno[0].oldRequired, 300_000);
 });
 
-test('Rent vs Buy threshold & 10-year 0% rent growth comparison', () => {
+test('Rent vs Buy threshold & 30-year 0% rent growth comparison', () => {
   const analysis = analyzeRentVsBuyThresholds({
     targetPrice: 7_000_000,
     downPaymentRatio: 0.2,
@@ -150,19 +151,19 @@ test('Rent vs Buy threshold & 10-year 0% rent growth comparison', () => {
     monthlyMaintenance: 2_500,
   });
 
-  // 10Y total rent at 0% growth = 17,500 * 120 = 2,100,000
-  assert.equal(analysis.zeroRent10Y.totalRentPaid10Y, 2_100_000);
-  assert.equal(analysis.zeroRent10Y.newProp.yearly.length, 10);
-  assert.equal(analysis.zeroRent10Y.newProp.yearly[9].cumulativeRentPaid, 2_100_000);
-  assert.ok(analysis.zeroRent10Y.newProp.yearly[9].cumulativeBuySunkCost > 0);
-  assert.ok(analysis.zeroRent10Y.newProp.yearly[9].equityAtCost > 7_000_000 * 0.2);
+  // 30Y total rent at 0% growth = 17,500 * 360 = 6,300,000
+  assert.equal(analysis.zeroRent30Y.totalRentPaid30Y, 6_300_000);
+  assert.equal(analysis.zeroRent30Y.newProp.yearly.length, 30);
+  assert.equal(analysis.zeroRent30Y.newProp.yearly[29].cumulativeRentPaid, 6_300_000);
+  assert.ok(analysis.zeroRent30Y.newProp.yearly[29].cumulativeBuySunkCost > 0);
+  assert.ok(analysis.zeroRent30Y.newProp.yearly[29].equityAtCost > 7_000_000 * 0.2);
   // Sunk parity monthly payment for $17,500 rent & $2,500 maint at 3.5%/30y should be ~$23,094
   assert.ok(
     analysis.sunkParity.monthlyPayment > 22_000 && analysis.sunkParity.monthlyPayment < 24_000,
     `Expected sunk parity payment ~$23,094, got ${analysis.sunkParity.monthlyPayment}`
   );
-  // With 5% investment return and only 2% property growth, renting should beat buying at 10Y
-  assert.equal(analysis.zeroRent10Y.newProp.beatsRent, false);
+  // With 5% investment return and only 2% property growth, renting should beat buying at 30Y
+  assert.equal(analysis.zeroRent30Y.newProp.beatsRent, false);
   assert.equal(analysis.isBuyingNewWise, false);
 });
 
@@ -183,7 +184,10 @@ test('HSBC Mortgage Calculator computes loan, downpayment, total interest, and p
   assert.equal(res.totalLoan, 4_900_000);
   assert.equal(res.downPayment, 2_100_000);
   assert.equal(res.needsMip, false);
+  assert.equal(res.stampDuty, 210_000);
   assert.equal(res.commission, 70_000);
+  assert.equal(res.upfrontTotal, 2_100_000 + 210_000 + 10_000 + 70_000);
+  assert.equal(res.grandTotalCost, res.upfrontTotal + res.totalRepayment);
   // First month principal + first month interest should equal monthlyPayment (within rounding of 1)
   assert.ok(Math.abs(res.firstMonthPrincipal + res.firstMonthInterest - res.monthlyPayment) <= 1);
   // Total interest over 30 years at 3.5% on $4.9M is ~$3,021,150
@@ -269,6 +273,11 @@ test('evaluateScenario supports all 3 MIP payment modes (finance, lumpSum, annua
   assert.ok(ann.mipFinanced === 0 && ann.mipAnnual > 0 && ann.mipUpfront === ann.mipAnnual);
   assert.ok(ann.monthlyAnnualMip > 0);
   assert.ok(ann.monthlyCashflowPostMoveIn < lump.monthlyCashflowPostMoveIn);
+
+  const maint0 = evaluateScenario({ ...base, monthlyMaintenance: 0 });
+  const maint2500 = evaluateScenario({ ...base, monthlyMaintenance: 2_500 });
+  assert.equal(Math.round(maint0.monthlyCashflowPostMoveIn - maint2500.monthlyCashflowPostMoveIn), 2_500);
+  assert.equal(Math.round(maint0.monthlyCashflowOffPlan - maint2500.monthlyCashflowOffPlan), 0);
 });
 
 test('Auto HKMC MIP rate matches HSBC Mortgage Calculator ($6M, 15% down, 3.5%, 30Y = $23,277)', () => {
@@ -293,4 +302,69 @@ test('Auto HKMC MIP rate matches HSBC Mortgage Calculator ($6M, 15% down, 3.5%, 
     mipPaymentMode: 'finance',
   });
   assert.equal(Math.round(ev.monthlyPayment), 23_277);
+});
+
+test('Off-plan date calculation, payment method (immediate vs stage), and off-plan monthly savings target', () => {
+  assert.equal(calculateOffPlanMonths('2027-01-01', '2027-06-01'), 5);
+  assert.equal(calculateOffPlanMonths('2027-01-01', '2028-07-01'), 18);
+  assert.equal(calculateOffPlanMonths('2027-06-01', '2027-01-01'), 0);
+
+  // Stage payment allows > 12 months off-plan MIP (up to 90% LTV), whereas immediate caps at 70%
+  assert.equal(getMaxLtvRule(7_000_000, { isNew: true, offPlanMonths: 18, paymentMethod: 'immediate' }).maxLtv, 0.7);
+  assert.equal(getMaxLtvRule(7_000_000, { isNew: true, offPlanMonths: 18, paymentMethod: 'stage' }).maxLtv, 0.9);
+
+  // Formula check: 家庭總入息 - 按揭每月供款額 - 租金 - 生活費 - 育兒開支 + 買後餘額/樓花期
+  const base = {
+    propertyType: 'new',
+    price: 6_000_000,
+    downPaymentRatio: 0.2,
+    annualInterestRate: 0.035,
+    loanYears: 30,
+    familySavings: 1_500_000,
+    householdNetIncome: 91_000,
+    monthlyRent: 17_500,
+    monthlyLiving: 30_000,
+    monthlyChildcare: 5_000,
+    offPlanMonths: 5,
+    offPlanTargetMonthlySavings: 15_000,
+  };
+  const imm = evaluateScenario({ ...base, paymentMethod: 'immediate' });
+  const expectedImm =
+    91_000 - imm.monthlyPayment - 17_500 - 30_000 - 5_000 + imm.cashAfterUpfront / 5;
+  assert.ok(Math.abs(imm.offPlanMonthlySavings - expectedImm) < 0.01);
+
+  const stage = evaluateScenario({ ...base, paymentMethod: 'stage' });
+  const expectedStage = 91_000 - 0 - 17_500 - 30_000 - 5_000 + stage.cashAfterUpfront / 5;
+  assert.ok(Math.abs(stage.offPlanMonthlySavings - expectedStage) < 0.01);
+  assert.ok(stage.offPlanMonthlySavings > imm.offPlanMonthlySavings);
+
+  // High target forces passOffPlanSavings = false and prevents 'affordable'
+  const strict = evaluateScenario({ ...base, paymentMethod: 'immediate', offPlanTargetMonthlySavings: 100_000 });
+  assert.equal(strict.passOffPlanSavings, false);
+  assert.notEqual(strict.status, 'affordable');
+});
+
+test('findBestMortgagePlan resolves downpayment/LTV to 1% precision instead of 5% steps', () => {
+  // Choose savings so 18% down is affordable while 19% down falls below safetyBuffer
+  const probe18 = evaluateScenario({
+    propertyType: 'old',
+    price: 6_000_000,
+    downPaymentRatio: 0.18,
+    annualInterestRate: 0.035,
+    loanYears: 30,
+    familySavings: 2_000_000,
+    safetyBuffer: 200_000,
+  });
+  const targetSavings = Math.ceil(probe18.upfront.total + 200_000 + 5_000);
+  const plan = findBestMortgagePlan({
+    propertyType: 'old',
+    price: 6_000_000,
+    annualInterestRate: 0.035,
+    loanYears: 30,
+    familySavings: targetSavings,
+    safetyBuffer: 200_000,
+  });
+  assert.equal(Math.round(plan.recommended.downPaymentRatio * 100), 18);
+  assert.equal(Math.round(plan.recommended.ltv * 100), 82);
+  assert.equal(plan.allOptions.length, 21); // 30% down to 10% in 1% steps
 });

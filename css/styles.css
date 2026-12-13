@@ -421,6 +421,7 @@ html, body {
 
 input[type="number"],
 input[type="text"],
+input[type="date"],
 select {
   width: 100%;
   padding: 8px 11px;
@@ -437,6 +438,7 @@ select {
 .has-suffix input { padding-right: 34px; }
 
 input[type="number"]:focus,
+input[type="date"]:focus,
 select:focus {
   outline: none;
   border-color: var(--primary);
@@ -927,6 +929,17 @@ table.data-table tbody tr.highlight-row {
   top: auto;
   bottom: 100%;
   border-color: transparent transparent #0f172a transparent;
+}
+
+.info-tooltip-wrap.tooltip-left .info-tooltip-box {
+  right: auto;
+  left: 0;
+  width: 305px;
+}
+
+.info-tooltip-wrap.tooltip-left .info-tooltip-box::after {
+  right: auto;
+  left: 5px;
 }
 
 .info-tooltip-wrap:hover .info-tooltip-box,

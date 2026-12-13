@@ -91,7 +91,10 @@ export function calculateHKStampDuty(price) {
  *  - $15M - $17.15M: capped at $12M loan (70% to 80%)
  *  - > $17.15M: 70% (no MIP)
  */
-export function getMaxLtvRule(price, { isNew = false, offPlanMonths = 0, allowMip = true } = {}) {
+export function getMaxLtvRule(
+  price,
+  { isNew = false, offPlanMonths = 0, paymentMethod = 'immediate', allowMip = true } = {}
+) {
   const baseLtv = 0.7;
   if (!allowMip) {
     return {
@@ -102,7 +105,7 @@ export function getMaxLtvRule(price, { isNew = false, offPlanMonths = 0, allowMi
     };
   }
 
-  if (isNew && offPlanMonths > 12) {
+  if (isNew && paymentMethod !== 'stage' && offPlanMonths > 12) {
     return {
       maxLtv: baseLtv,
       maxLoan: price * baseLtv,
@@ -338,6 +341,21 @@ export function calculateUpfrontCosts({
 }
 
 /**
+ * Calculate off-plan period in months from entry date to estimated material/key date (YYYY-MM-DD).
+ */
+export function calculateOffPlanMonths(entryDateStr, keyDateStr) {
+  if (!entryDateStr || !keyDateStr) return 0;
+  const eParts = String(entryDateStr).split('-').map(Number);
+  const kParts = String(keyDateStr).split('-').map(Number);
+  if (eParts.length !== 3 || kParts.length !== 3) return 0;
+  if (eParts.some(Number.isNaN) || kParts.some(Number.isNaN)) return 0;
+  const [ey, em, ed] = eParts;
+  const [ky, km, kd] = kParts;
+  const months = (ky - ey) * 12 + (km - em) + (kd - ed) / 30.4375;
+  return Math.max(0, Math.round(months));
+}
+
+/**
  * Evaluate a specific mortgage scenario (price + downPaymentRatio) for Page 2.
  */
 export function evaluateScenario({
@@ -359,18 +377,28 @@ export function evaluateScenario({
   monthlyRent = 17_500,
   monthlyLiving = 30_000,
   monthlyChildcare = 5_000,
+  monthlyMaintenance = 2_500,
   annualInsurance = 10_877.77,
   includeInsuranceInCashflow = true,
   familySavings = 1_475_301,
   householdNetIncome = 91_000,
   otherMonthlyDebt = 0,
   offPlanMonths = 12,
+  paymentMethod = 'immediate', // 'immediate' (即供) | 'stage' (建期)
+  offPlanTargetMonthlySavings = 15_000,
   minSafetyBuffer = 150_000,
 }) {
   const isNew = propertyType === 'new';
   const effectiveOffPlan = isNew ? Math.max(0, Number(offPlanMonths) || 0) : 0;
+  const effectivePaymentMethod = isNew && paymentMethod === 'stage' ? 'stage' : 'immediate';
+  const isStagePayment = effectivePaymentMethod === 'stage';
   const ltv = Math.max(0, Math.min(0.9, 1 - downPaymentRatio));
-  const maxRule = getMaxLtvRule(price, { isNew, offPlanMonths: effectiveOffPlan, allowMip: true });
+  const maxRule = getMaxLtvRule(price, {
+    isNew,
+    offPlanMonths: effectiveOffPlan,
+    paymentMethod: effectivePaymentMethod,
+    allowMip: true,
+  });
   const exceedsMaxLtv = ltv > maxRule.maxLtv + 0.0001;
 
   const baseLoan = price * ltv;
@@ -426,10 +454,13 @@ export function evaluateScenario({
 
   // During off-plan period (if new property & currently renting)
   const rentDuringOffPlan = isRentingNow && effectiveOffPlan > 0 ? monthlyRent : 0;
-  const monthlyCashflowOffPlan = householdNetIncome - monthlyPayment - rentDuringOffPlan - baseMonthlyExpenses;
+  const offPlanMortgagePayment = isStagePayment ? 0 : monthlyPayment;
+  const monthlyCashflowOffPlan =
+    householdNetIncome - offPlanMortgagePayment - rentDuringOffPlan - baseMonthlyExpenses;
 
-  // After moving in (no more rent)
-  const monthlyCashflowPostMoveIn = householdNetIncome - monthlyPayment - baseMonthlyExpenses;
+  // After moving in (no more rent, management fee applies)
+  const monthlyCashflowPostMoveIn =
+    householdNetIncome - monthlyPayment - baseMonthlyExpenses - monthlyMaintenance;
 
   // Projected cash balance at handover (after off-plan period + cash rebate)
   const cashAtHandover =
@@ -437,11 +468,23 @@ export function evaluateScenario({
     (effectiveOffPlan > 0 ? monthlyCashflowOffPlan * effectiveOffPlan : 0) +
     cashRebate;
 
+  // Off-plan monthly savings: 家庭總入息 - 按揭每月供款額 - 租金 - 生活費 - 育兒開支 + 戶口餘額/樓花期
+  const offPlanMonthlySavings =
+    effectiveOffPlan > 0
+      ? householdNetIncome -
+        offPlanMortgagePayment -
+        rentDuringOffPlan -
+        monthlyLiving -
+        monthlyChildcare +
+        cashAfterUpfront / effectiveOffPlan
+      : null;
+  const safeOffPlanTarget = Math.max(0, Number(offPlanTargetMonthlySavings) || 0);
+  const passOffPlanSavings =
+    !isNew || effectiveOffPlan <= 0 || offPlanMonthlySavings > safeOffPlanTarget;
+
   // Excel-style "每月餘額直至樓花期完結" metric when off-plan > 0
   const avgMonthlySurplusOffPlan =
-    effectiveOffPlan > 0
-      ? monthlyCashflowOffPlan + cashAfterUpfront / effectiveOffPlan
-      : monthlyCashflowPostMoveIn;
+    effectiveOffPlan > 0 ? offPlanMonthlySavings : monthlyCashflowPostMoveIn;
 
   // Total lifetime cost of ownership (Upfront + Total Repayment + Renewal Annual MIP - Cash Rebate)
   const extraAnnualMip = mipAnnualRenewal > 0 ? mipAnnualRenewal * Math.max(0, loanYears - 1) : 0;
@@ -475,10 +518,11 @@ export function evaluateScenario({
     cashAfterUpfront < minSafetyBuffer ||
     cashAtHandover < minSafetyBuffer ||
     monthlyCashflowPostMoveIn < 5_000 ||
-    dsr > 0.45
+    dsr > 0.45 ||
+    !passOffPlanSavings
   ) {
     status = 'tight';
-    statusLabel = '不可入市 ⚠️';
+    statusLabel = '勉強可以 ⚠️';
     if (cashAfterUpfront < minSafetyBuffer) {
       reasons.push(`買後剩餘現金少於建議應急儲備 HK$${minSafetyBuffer.toLocaleString()}`);
     }
@@ -486,15 +530,22 @@ export function evaluateScenario({
       reasons.push(`交樓時預計餘額少於 HK$${minSafetyBuffer.toLocaleString()}，買傢俬/裝修預算較緊`);
     }
     if (monthlyCashflowPostMoveIn < 5_000) {
-      reasons.push(`入伙後每月淨儲蓄少於 HK$5,000`);
+      reasons.push(`入伙後月儲蓄少於 HK$5,000`);
     }
     if (dsr > 0.45) {
       reasons.push(`DSR (${(dsr * 100).toFixed(1)}%) 接近 50% 警戒線，加息緩衝較小`);
+    }
+    if (!passOffPlanSavings) {
+      reasons.push(
+        `樓花期內月儲蓄 HK$${Math.round(offPlanMonthlySavings).toLocaleString()} 未高於目標 HK$${Math.round(safeOffPlanTarget).toLocaleString()}`
+      );
     }
   }
 
   return {
     propertyType,
+    paymentMethod: effectivePaymentMethod,
+    effectiveOffPlan,
     price,
     downPaymentRatio,
     ltv,
@@ -506,6 +557,7 @@ export function evaluateScenario({
     mipUpfront,
     mipAnnual,
     monthlyAnnualMip,
+    monthlyMaintenance,
     totalLoan,
     monthlyPayment,
     baseMonthlyPayment,
@@ -521,9 +573,14 @@ export function evaluateScenario({
     passDsr,
     minIncomeRequired,
     monthlyInsurance,
+    rentDuringOffPlan,
+    offPlanMortgagePayment,
     monthlyCashflowOffPlan,
     monthlyCashflowPostMoveIn,
     cashAtHandover,
+    offPlanMonthlySavings,
+    offPlanTargetMonthlySavings: safeOffPlanTarget,
+    passOffPlanSavings,
     avgMonthlySurplusOffPlan,
     totalPropertyOutlay,
     status,
@@ -543,17 +600,23 @@ export function findBestMortgagePlan(params) {
   const maxRule = getMaxLtvRule(params.price, {
     isNew,
     offPlanMonths: effectiveOffPlan,
+    paymentMethod: params.paymentMethod || 'immediate',
     allowMip: true,
   });
 
-  // Candidate downpayment ratios from conservative (30%) down to minimum legal downpayment
+  // Candidate downpayment ratios from conservative (30%) down to minimum legal downpayment in 1% steps
   const minDown = Math.max(0.1, Number((1 - maxRule.maxLtv).toFixed(4)));
-  const candidates = [0.3, 0.25, 0.2, 0.15, 0.1]
-    .filter((d) => d >= minDown - 0.0001);
+  const candidates = [];
+  for (let pct = 30; pct >= 10; pct -= 1) {
+    const ratio = pct / 100;
+    if (ratio >= minDown - 0.0001) {
+      candidates.push(ratio);
+    }
+  }
   if (!candidates.some((d) => Math.abs(d - minDown) < 0.001)) {
     candidates.push(minDown);
   }
-  candidates.sort((a, b) => b - a); // Highest downpayment first (30% -> 10%)
+  candidates.sort((a, b) => b - a); // Highest downpayment first (30% -> 10% in 1% steps)
 
   const evaluations = candidates.map((downPaymentRatio) =>
     evaluateScenario({ ...params, downPaymentRatio })
@@ -699,6 +762,8 @@ export function simulateRentVsBuy({
     let cumulativeInterestPaid = 0;
     let cumulativePrincipalPaid = 0;
     let cumulativeMaintenancePaid = 0;
+    let cumulativeMonthlyDiff = 0;
+    let cumulativeInvestReturn = 0;
     const upfrontSunkCosts =
       Math.max(0, netUpfrontCash - upfront.downPayment) + (mip.needsMip ? mip.netPremium : 0);
     let currentRent = monthlyRent;
@@ -728,7 +793,10 @@ export function simulateRentVsBuy({
 
         // Renter invests portfolio + monthly cashflow savings (if buyer pays more than rent)
         const monthlyDiff = buyerMonthlyOutflow - currentRent;
-        renterPortfolio = renterPortfolio * (1 + monthlyInvestRate) + monthlyDiff;
+        const investGain = renterPortfolio * monthlyInvestRate;
+        cumulativeInvestReturn += investGain;
+        cumulativeMonthlyDiff += monthlyDiff;
+        renterPortfolio = renterPortfolio + investGain + monthlyDiff;
       }
 
       propertyValue *= 1 + propertyGrowthRate;
@@ -757,9 +825,14 @@ export function simulateRentVsBuy({
         cumulativeRentPaid: Math.round(cumulativeRentPaid),
         cumulativeBuyOutflow: Math.round(cumulativeBuyOutflow),
         cumulativeBuySunkCost: Math.round(cumulativeBuySunkCost),
+        upfrontSunkCosts: Math.round(upfrontSunkCosts),
         cumulativeInterestPaid: Math.round(cumulativeInterestPaid),
         cumulativePrincipalPaid: Math.round(cumulativePrincipalPaid),
         cumulativeMaintenancePaid: Math.round(cumulativeMaintenancePaid),
+        initialRenterCapital: Math.round(netUpfrontCash),
+        cumulativeMonthlyDiff: Math.round(cumulativeMonthlyDiff),
+        cumulativeInvestReturn: Math.round(cumulativeInvestReturn),
+        downPayment: Math.round(upfront.downPayment),
         equityAtCost: Math.round(equityAtCost),
       });
     }
@@ -869,15 +942,15 @@ export function analyzeRentVsBuyThresholds(params) {
     mipRate = null,
   } = params;
 
-  // 1. 10-Year simulation strictly under 0% rent growth
-  const sim10ZeroRent = simulateRentVsBuy({
+  // 1. 30-Year simulation strictly under 0% rent growth
+  const sim30ZeroRent = simulateRentVsBuy({
     ...params,
     rentGrowthRate: 0,
-    horizonYears: 10,
+    horizonYears: 30,
   });
 
-  const newY10 = sim10ZeroRent.newProp.yearly[9];
-  const oldY10 = sim10ZeroRent.oldProp.yearly[9];
+  const newY30 = sim30ZeroRent.newProp.yearly[29];
+  const oldY30 = sim30ZeroRent.oldProp.yearly[29];
 
   // 2. "Interest + Maintenance <= Monthly Rent" (Sunk Cost Parity) threshold
   const ltv = Math.max(0.01, 1 - downPaymentRatio);
@@ -898,18 +971,18 @@ export function analyzeRentVsBuyThresholds(params) {
     sunkParityMonthlyPayment = calculateMonthlyPayment(sunkParityLoan, annualInterestRate, loanYears);
   }
 
-  // 3. Binary search for max monthly payment / price where 10Y Net Worth (0% rent growth) Buy >= Rent
-  const find10YZeroRentBreakeven = (propKey) => {
+  // 3. Binary search for max monthly payment / price where 30Y Net Worth (0% rent growth) Buy >= Rent
+  const find30YZeroRentBreakeven = (propKey) => {
     const evalAtPrice = (price) => {
       const s = simulateRentVsBuy({
         ...params,
         targetPrice: price,
         rentGrowthRate: 0,
-        horizonYears: 10,
+        horizonYears: 30,
       });
       const p = s[propKey];
       return {
-        advantage: p.yearly[9].buyAdvantage,
+        advantage: p.yearly[29].buyAdvantage,
         monthlyPayment: p.monthlyPayment,
       };
     };
@@ -973,54 +1046,54 @@ export function analyzeRentVsBuyThresholds(params) {
     };
   };
 
-  const breakeven10YNew = find10YZeroRentBreakeven('newProp');
-  const breakeven10YOld = find10YZeroRentBreakeven('oldProp');
+  const breakeven30YNew = find30YZeroRentBreakeven('newProp');
+  const breakeven30YOld = find30YZeroRentBreakeven('oldProp');
 
   // Current target payment & sunk cost check
-  const currentNewPayment = sim10ZeroRent.newProp.monthlyPayment;
-  const currentOldPayment = sim10ZeroRent.oldProp.monthlyPayment;
-  const newSunkCost = sim10ZeroRent.newProp.sunkMonthlyBuyCost;
-  const oldSunkCost = sim10ZeroRent.oldProp.sunkMonthlyBuyCost;
+  const currentNewPayment = sim30ZeroRent.newProp.monthlyPayment;
+  const currentOldPayment = sim30ZeroRent.oldProp.monthlyPayment;
+  const newSunkCost = sim30ZeroRent.newProp.sunkMonthlyBuyCost;
+  const oldSunkCost = sim30ZeroRent.oldProp.sunkMonthlyBuyCost;
 
   // Smart recommendation: Buying is financially wiser right now only if:
-  // (a) 10Y 0%-rent-growth net worth beats renting, AND
+  // (a) 30Y 0%-rent-growth net worth beats renting, AND
   // (b) Monthly sunk cost (interest + maint) is not excessively above rent (<= rent * 1.15)
-  const newBeatsRent10Y = newY10.buyAdvantage >= 0;
-  const oldBeatsRent10Y = oldY10.buyAdvantage >= 0;
+  const newBeatsRent30Y = newY30.buyAdvantage >= 0;
+  const oldBeatsRent30Y = oldY30.buyAdvantage >= 0;
   const newSunkReasonable = newSunkCost <= monthlyRent * 1.15;
   const oldSunkReasonable = oldSunkCost <= monthlyRent * 1.15;
 
-  const isBuyingNewWise = newBeatsRent10Y && newSunkReasonable;
-  const isBuyingOldWise = oldBeatsRent10Y && oldSunkReasonable;
+  const isBuyingNewWise = newBeatsRent30Y && newSunkReasonable;
+  const isBuyingOldWise = oldBeatsRent30Y && oldSunkReasonable;
 
   return {
-    zeroRent10Y: {
-      totalRentPaid10Y: Math.round(monthlyRent * 120),
+    zeroRent30Y: {
+      totalRentPaid30Y: Math.round(monthlyRent * 360),
       newProp: {
         monthlyPayment: Math.round(currentNewPayment),
         sunkMonthlyCost: Math.round(newSunkCost),
-        buyerNetWorth: newY10.buyerNetWorth,
-        renterNetWorth: newY10.renterNetWorth,
-        buyAdvantage: newY10.buyAdvantage,
-        propertyValue: newY10.propertyValue,
-        remainingLoan: newY10.remainingLoan,
-        cumulativeBuyOutflow: newY10.cumulativeBuyOutflow,
-        upfrontCash: Math.round(sim10ZeroRent.newProp.netUpfrontCash),
-        beatsRent: newBeatsRent10Y,
-        yearly: sim10ZeroRent.newProp.yearly,
+        buyerNetWorth: newY30.buyerNetWorth,
+        renterNetWorth: newY30.renterNetWorth,
+        buyAdvantage: newY30.buyAdvantage,
+        propertyValue: newY30.propertyValue,
+        remainingLoan: newY30.remainingLoan,
+        cumulativeBuyOutflow: newY30.cumulativeBuyOutflow,
+        upfrontCash: Math.round(sim30ZeroRent.newProp.netUpfrontCash),
+        beatsRent: newBeatsRent30Y,
+        yearly: sim30ZeroRent.newProp.yearly,
       },
       oldProp: {
         monthlyPayment: Math.round(currentOldPayment),
         sunkMonthlyCost: Math.round(oldSunkCost),
-        buyerNetWorth: oldY10.buyerNetWorth,
-        renterNetWorth: oldY10.renterNetWorth,
-        buyAdvantage: oldY10.buyAdvantage,
-        propertyValue: oldY10.propertyValue,
-        remainingLoan: oldY10.remainingLoan,
-        cumulativeBuyOutflow: oldY10.cumulativeBuyOutflow,
-        upfrontCash: Math.round(sim10ZeroRent.oldProp.netUpfrontCash),
-        beatsRent: oldBeatsRent10Y,
-        yearly: sim10ZeroRent.oldProp.yearly,
+        buyerNetWorth: oldY30.buyerNetWorth,
+        renterNetWorth: oldY30.renterNetWorth,
+        buyAdvantage: oldY30.buyAdvantage,
+        propertyValue: oldY30.propertyValue,
+        remainingLoan: oldY30.remainingLoan,
+        cumulativeBuyOutflow: oldY30.cumulativeBuyOutflow,
+        upfrontCash: Math.round(sim30ZeroRent.oldProp.netUpfrontCash),
+        beatsRent: oldBeatsRent30Y,
+        yearly: sim30ZeroRent.oldProp.yearly,
       },
     },
     sunkParity: {
@@ -1029,8 +1102,8 @@ export function analyzeRentVsBuyThresholds(params) {
       price: Math.round(sunkParityPrice),
       monthlyPayment: Math.round(sunkParityMonthlyPayment),
     },
-    breakeven10YNew,
-    breakeven10YOld,
+    breakeven30YNew,
+    breakeven30YOld,
     isBuyingNewWise,
     isBuyingOldWise,
     newSunkReasonable,
@@ -1050,7 +1123,7 @@ export function calculateHsbcMortgage({
   loanAmountInput = 4_900_000,
   annualInterestRate = 0.035,
   loanYears = 30, // 5 - 30
-  mipPaymentOption = 'finance', // 'finance' | 'upfront' | 'annual'
+  mipPaymentOption = 'finance', // 'none' | 'finance' | 'upfront' | 'annual'
   mipRate = null,
   legalFee = 10_000,
   commissionMode = 'percent', // 'percent' | 'amount'
@@ -1152,7 +1225,7 @@ export function calculateHsbcMortgage({
     });
   }
 
-  const stampDuty = calculateHKStampDuty(safePrice);
+  const stampDuty = calculateHKStampDuty(safePrice).amount;
   const commission =
     commissionMode === 'amount'
       ? Math.max(0, Number(commissionAmountInput) || 0)
@@ -1176,7 +1249,7 @@ export function calculateHsbcMortgage({
     ltv,
     ltvPercent: ltv * 100,
     maxAllowedLtv: maxLtvRule.maxLtv,
-    maxLtvReason: maxLtvRule.reason,
+    maxLtvReason: maxLtvRule.note,
     exceedsMaxLtv,
     downPayment: Math.round(downPayment),
     downPaymentPercent,

@@ -165,7 +165,7 @@ export function renderSavingsLadderChart(canvasId, ladder, currentSavings) {
 /**
  * Page 2 Chart A: Monthly Cashflow Breakdown (Renting vs Off-Plan vs Post-Move-In)
  */
-export function renderCashflowChart(canvasId, { income, rent, living, childcare, insurance, mortgage, isRentingNow, offPlanMonths }) {
+export function renderCashflowChart(canvasId, { income, rent, living, childcare, insurance, maintenance = 0, mortgage, offPlanMortgage = mortgage, isRentingNow, offPlanMonths }) {
   if (!isChartJsAvailable()) return;
   const ctx = document.getElementById(canvasId);
   if (!ctx) return;
@@ -180,17 +180,17 @@ export function renderCashflowChart(canvasId, { income, rent, living, childcare,
 
   if (offPlanMonths > 0) {
     labels.push(`樓花期 (${offPlanMonths}個月)`);
-    mortgageData.push(Math.round(mortgage));
+    mortgageData.push(Math.round(offPlanMortgage));
     rentData.push(isRentingNow ? rent : 0);
     livingData.push(living + childcare + insurance);
-    surplusData.push(Math.max(0, Math.round(income - mortgage - (isRentingNow ? rent : 0) - living - childcare - insurance)));
+    surplusData.push(Math.max(0, Math.round(income - offPlanMortgage - (isRentingNow ? rent : 0) - living - childcare - insurance)));
   }
 
   labels.push('入伙自住後');
   mortgageData.push(Math.round(mortgage));
   rentData.push(0);
-  livingData.push(living + childcare + insurance);
-  surplusData.push(Math.max(0, Math.round(income - mortgage - living - childcare - insurance)));
+  livingData.push(living + childcare + insurance + maintenance);
+  surplusData.push(Math.max(0, Math.round(income - mortgage - living - childcare - insurance - maintenance)));
 
   chartInstances[canvasId] = new window.Chart(ctx, {
     type: 'bar',
@@ -199,7 +199,7 @@ export function renderCashflowChart(canvasId, { income, rent, living, childcare,
       datasets: [
         { label: '按揭供款', data: mortgageData, backgroundColor: '#1d4ed8', borderRadius: 4 },
         { label: '租金', data: rentData, backgroundColor: '#f59e0b', borderRadius: 4 },
-        { label: '生活+育兒+保費', data: livingData, backgroundColor: '#94a3b8', borderRadius: 4 },
+        { label: '生活+育兒+保費+管理費', data: livingData, backgroundColor: '#94a3b8', borderRadius: 4 },
         { label: '每月淨儲蓄', data: surplusData, backgroundColor: '#10b981', borderRadius: 4 },
       ],
     },

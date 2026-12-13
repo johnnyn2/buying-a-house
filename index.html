@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261212h" />
+  <link rel="stylesheet" href="css/styles.css?v=20261213h" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
 </head>
 <body>
@@ -93,18 +93,46 @@
 
           <div class="field-row">
             <div class="field">
-              <label for="p2-offplan">新樓：樓花期</label>
+              <label for="p2-entry-date">預計入市日期</label>
+              <input type="date" id="p2-entry-date" />
+            </div>
+            <div class="field">
+              <label for="p2-key-date">新樓：預計關鍵日期</label>
+              <input type="date" id="p2-key-date" />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="p2-payment-method">新樓：付款方法</label>
+              <select id="p2-payment-method">
+                <option value="immediate">即供</option>
+                <option value="stage">建期</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="p2-offplan">新樓：樓花期 (自動)</label>
               <div class="input-wrap has-suffix">
-                <input type="number" id="p2-offplan" min="0" max="36" step="1" />
+                <input type="number" id="p2-offplan" min="0" max="36" step="1" disabled />
                 <span class="input-suffix">個月</span>
               </div>
             </div>
-            <div class="field">
-              <label for="p2-legal">律師費</label>
-              <div class="input-wrap has-prefix">
-                <span class="input-prefix">$</span>
-                <input type="number" id="p2-legal" min="0" step="1000" />
-              </div>
+          </div>
+          <div class="field-hint" style="margin:-4px 0 10px;">樓花期由「預計關鍵日期 − 預計入市日期」自動計算（法定預售最長 30 個月）</div>
+
+          <div class="field">
+            <label for="p2-offplan-target-savings">新樓：樓花期內目標月儲蓄</label>
+            <div class="input-wrap has-prefix">
+              <span class="input-prefix">$</span>
+              <input type="number" id="p2-offplan-target-savings" min="0" step="1000" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="p2-legal">律師費</label>
+            <div class="input-wrap has-prefix">
+              <span class="input-prefix">$</span>
+              <input type="number" id="p2-legal" min="0" step="1000" />
             </div>
           </div>
 
@@ -292,7 +320,7 @@
           </div>
 
           <details class="advanced-box">
-            <summary>進階假設（利率、裝修、增長與按保）</summary>
+            <summary>進階假設（利率、裝修與按保）</summary>
             <div class="field-row">
               <div class="field">
                 <label for="shared-rate">按揭年利率</label>
@@ -328,22 +356,6 @@
             </div>
             <div class="field-row">
               <div class="field">
-                <label for="p1-prop-growth">樓價年增長</label>
-                <div class="input-wrap has-suffix">
-                  <input type="number" id="p1-prop-growth" min="-5" max="10" step="0.5" />
-                  <span class="input-suffix">%</span>
-                </div>
-              </div>
-              <div class="field">
-                <label for="p1-rent-growth">租金年增長</label>
-                <div class="input-wrap has-suffix">
-                  <input type="number" id="p1-rent-growth" min="-5" max="10" step="0.5" />
-                  <span class="input-suffix">%</span>
-                </div>
-              </div>
-            </div>
-            <div class="field-row">
-              <div class="field">
                 <label for="p1-maint">每月管理費/雜費</label>
                 <div class="input-wrap has-prefix">
                   <span class="input-prefix">$</span>
@@ -371,7 +383,7 @@
                 <input type="number" id="p2-fire" min="0" max="0.01" step="0.0001" />
               </div>
             </div>
-            <div class="field-row">
+            <div class="field-row" id="p2-mip-row">
               <div class="field">
                 <label for="p2-mip-rate">按保保費率 (自動)</label>
                 <div class="input-wrap has-suffix">
@@ -426,7 +438,7 @@
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h2 class="card-title">轉租為買：20年淨資產走勢對比</h2>
+                  <h2 class="card-title">轉租為買：30年淨資產走勢對比</h2>
                   <p class="card-subtitle" id="p1-rvb-sub">買新樓 vs 買舊樓 vs 繼續租樓</p>
                 </div>
               </div>
@@ -535,7 +547,19 @@
                 <thead>
                   <tr>
                     <th>樓價</th>
-                    <th>建議方案 (按揭/首期)</th>
+                    <th>
+                      建議方案 (按揭/首期)
+                      <span class="info-tooltip-wrap tooltip-left tooltip-down" tabindex="0" aria-label="建議方案計算方式">
+                        <span class="info-tooltip-icon">?</span>
+                        <div class="info-tooltip-box" role="tooltip">
+                          <div class="info-tooltip-title">建議方案 (按揭/首期) 計算方式</div>
+                          <div>系統由首期 30%（70% 按揭、免按保）起，按 1% 遞減掃描至法定最低首期（一般為 10%，即 90% 按揭）：</div>
+                          <div style="margin-top:4px;">1. 優先挑選首個全部達標（可入市 ✅）的最高首期方案，以減低貸款額與按保費。</div>
+                          <div>2. 若無完全達標方案，改選最接近達標的方案。</div>
+                          <div style="margin-top:4px;color:#94a3b8;font-size:0.72rem;">移至每列方案旁的「?」可查看該樓價為何選用該 %。</div>
+                        </div>
+                      </span>
+                    </th>
                     <th>印花稅</th>
                     <th>
                       前期總開支
@@ -579,13 +603,24 @@
                         </div>
                       </span>
                     </th>
+                    <th id="p2-matrix-offplan-th">
+                      樓花期內月儲蓄
+                      <span class="info-tooltip-wrap tooltip-down" tabindex="0" aria-label="樓花期內月儲蓄計算公式">
+                        <span class="info-tooltip-icon">?</span>
+                        <div class="info-tooltip-box" role="tooltip">
+                          <div class="info-tooltip-title">樓花期內月儲蓄計算公式</div>
+                          <div>家庭總入息 − 按揭每月供款額 − 租金 − 生活費 − 育兒開支 + 買後餘額 ÷ 樓花期</div>
+                          <div style="margin-top:4px;color:#94a3b8;font-size:0.72rem;">註：選用「建期」付款時，樓花期內毋須供款（按揭供款 = $0）。</div>
+                        </div>
+                      </span>
+                    </th>
                     <th>
                       入伙後月儲蓄
                       <span class="info-tooltip-wrap tooltip-down" tabindex="0" aria-label="入伙後月儲蓄計算公式">
                         <span class="info-tooltip-icon">?</span>
                         <div class="info-tooltip-box" role="tooltip">
                           <div class="info-tooltip-title">入伙後月儲蓄計算公式</div>
-                          <div>家庭可用總月入 − 每月按揭供款 − 每月生活費 − 每月育兒開支 − 每月攤分保費（全年保費 ÷ 12）− 其他每月債務</div>
+                          <div>家庭可用總月入 − 每月按揭供款 − 每月生活費 − 每月育兒開支 − 每月管理費/雜費 − 每月攤分保費（全年保費 ÷ 12）− 其他每月債務</div>
                           <div style="margin-top:4px;color:#94a3b8;font-size:0.72rem;">註：入伙後已無需交租；移至每列數字旁的「?」可查看該樓價的實際算式。</div>
                         </div>
                       </span>
@@ -596,7 +631,7 @@
                         <span class="info-tooltip-icon">?</span>
                         <div class="info-tooltip-box" role="tooltip">
                           <div class="info-tooltip-title">負擔評估準則</div>
-                          <div>綜合按揭成數上限、DSR ≤ 50%（警戒線 45%）、買後及交樓現金結餘（應急儲備門檻）與入伙後月儲蓄（≥ $5,000）自動評級。</div>
+                          <div>綜合按揭成數上限、DSR ≤ 50%（警戒線 45%）、買後及交樓現金結餘（應急儲備門檻）、樓花期內月儲蓄（&gt; 目標月儲蓄）與入伙後月儲蓄（≥ $5,000）自動評級。</div>
                         </div>
                       </span>
                     </th>
@@ -724,9 +759,10 @@
               </label>
             </div>
 
-            <div class="field">
+            <div class="field" id="hsbc-mip-option-wrap">
               <label for="hsbc-mip-option">按揭保險計劃（MIP）保費選擇</label>
               <select id="hsbc-mip-option">
+                <option value="none">不需要</option>
                 <option value="finance">一筆過繳交 – 加入按揭借貸</option>
                 <option value="upfront">一筆過繳交 – 自行繳付</option>
                 <option value="annual">每年繳交 – 自行繳付</option>
@@ -872,6 +908,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261212h"></script>
+  <script type="module" src="js/app.js?v=20261213l"></script>
 </body>
 </html>

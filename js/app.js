@@ -1,6 +1,7 @@
 import {
   calculateHKEmployeeMpf,
   calculateHKStampDuty,
+  calculateOffPlanMonths,
   getHkmcMipRates,
   evaluateScenario,
   findBestMortgagePlan,
@@ -12,15 +13,26 @@ import {
   recommendPriceBySavings,
   formatHKD,
   formatWan,
-} from './calc.js?v=20261212h';
+} from './calc.js?v=20261213l';
 import {
   renderRentVsBuyChart,
   renderSavingsLadderChart,
   renderCashflowChart,
   renderLtvComparisonChart,
-} from './charts.js?v=20261212h';
+} from './charts.js?v=20261213a';
 
 const STORAGE_KEY = 'hk_buying_house_planner_v1';
+
+function getFirstDayOfOffsetMonth(offsetMonths) {
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth() + offsetMonths, 1);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}-01`;
+}
+
+const DEFAULT_ENTRY_DATE = getFirstDayOfOffsetMonth(1);
+const DEFAULT_KEY_DATE = getFirstDayOfOffsetMonth(6);
 
 const DEFAULT_STATE = {
   // Shared core
@@ -40,8 +52,6 @@ const DEFAULT_STATE = {
   p1LoanYears: 30,
   p1OldRenoCost: 300_000,
   p1NewRenoCost: 0,
-  p1PropGrowth: 2.0,
-  p1RentGrowth: 2.0,
   p1MonthlyMaint: 2_500,
   p1Buffer: 150_000,
   p1LadderMode: 'selected', // 'selected' | '0.3' | '0.1'
@@ -67,7 +77,11 @@ const DEFAULT_STATE = {
   p2PartnerMpf: 1_500,
   p2PartnerGross: 38_000,
   p2PartnerNet: 36_500,
-  p2OffPlanMonths: 12,
+  p2EntryDate: DEFAULT_ENTRY_DATE,
+  p2KeyDate: DEFAULT_KEY_DATE,
+  p2PaymentMethod: 'immediate', // 'immediate' (即供) | 'stage' (建期)
+  p2OffPlanMonths: calculateOffPlanMonths(DEFAULT_ENTRY_DATE, DEFAULT_KEY_DATE),
+  p2OffPlanTargetSavings: 15_000,
   p2InterestRate: 3.5,
   p2LoanYears: 25,
   p2OtherDebt: 0,
@@ -78,7 +92,8 @@ const DEFAULT_STATE = {
   // Page 4: HSBC Mortgage Calculator (Budget Planner)
   hsbcPrice: 7_000_000,
   hsbcFirstTime: true,
-  hsbcMipOption: 'finance', // 'finance' | 'upfront' | 'annual'
+  hsbcMipOption: 'none', // 'none' | 'finance' | 'upfront' | 'annual'
+  hsbcLastMipOption: 'finance',
   hsbcLoanMode: 'percent', // 'percent' | 'amount'
   hsbcLoanPct: 70,
   hsbcLoanAmt: 4_900_000,
@@ -183,8 +198,6 @@ function syncInputsFromState() {
   setVal('p1-new-reno-cost', state.p1NewRenoCost);
   document.getElementById('p1-new-reno-cost').disabled = !state.p1NewRenovation;
   document.getElementById('p1-old-reno-cost').disabled = !state.p1OldRenovation;
-  setVal('p1-prop-growth', state.p1PropGrowth);
-  setVal('p1-rent-growth', state.p1RentGrowth);
   setVal('p1-maint', state.p1MonthlyMaint);
   setVal('p1-buffer', state.p1Buffer);
 
@@ -193,7 +206,14 @@ function syncInputsFromState() {
   setVal('p2-new-price', state.p2NewPrice);
   setVal('p2-old-price', state.p2OldPrice);
   setVal('p2-auto-dp', state.p2AutoDp);
+  if (!state.p2EntryDate) state.p2EntryDate = DEFAULT_ENTRY_DATE;
+  if (!state.p2KeyDate) state.p2KeyDate = DEFAULT_KEY_DATE;
+  state.p2OffPlanMonths = calculateOffPlanMonths(state.p2EntryDate, state.p2KeyDate);
+  setVal('p2-entry-date', state.p2EntryDate);
+  setVal('p2-key-date', state.p2KeyDate);
+  setVal('p2-payment-method', state.p2PaymentMethod || 'immediate');
   setVal('p2-offplan', state.p2OffPlanMonths);
+  setVal('p2-offplan-target-savings', state.p2OffPlanTargetSavings);
   setVal('p2-legal', state.p2LegalFee);
   const hh = getHouseholdNumbers();
   setVal('p2-user-gross', state.p2UserGross);
@@ -324,8 +344,6 @@ function setupEventListeners() {
     state.p2OldRenoCost = state.p1OldRenoCost;
   });
   bindInput('p1-new-reno-cost', 'p1NewRenoCost');
-  bindInput('p1-prop-growth', 'p1PropGrowth');
-  bindInput('p1-rent-growth', 'p1RentGrowth');
   bindInput('p1-maint', 'p1MonthlyMaint');
   bindInput('p1-buffer', 'p1Buffer');
 
@@ -340,7 +358,10 @@ function setupEventListeners() {
   });
 
   bindInput('p2-auto-dp', 'p2AutoDp');
-  bindInput('p2-offplan', 'p2OffPlanMonths');
+  bindInput('p2-entry-date', 'p2EntryDate', String);
+  bindInput('p2-key-date', 'p2KeyDate', String);
+  bindInput('p2-payment-method', 'p2PaymentMethod', String);
+  bindInput('p2-offplan-target-savings', 'p2OffPlanTargetSavings');
   bindInput('p2-legal', 'p2LegalFee');
   bindInput('p2-user-gross', 'p2UserGross');
   bindInput('p2-partner-gross', 'p2PartnerGross');
@@ -546,9 +567,9 @@ function renderPage1() {
     investReturnRate: state.p1InvestRate / 100,
     annualInterestRate: state.p1InterestRate / 100,
     loanYears: state.p1LoanYears,
-    horizonYears: 20,
-    propertyGrowthRate: state.p1PropGrowth / 100,
-    rentGrowthRate: state.p1RentGrowth / 100,
+    horizonYears: 30,
+    propertyGrowthRate: 0,
+    rentGrowthRate: 0,
     monthlyMaintenance: state.p1MonthlyMaint,
     legalFee: state.p2LegalFee,
     fireInsuranceRate: state.p2FireRate,
@@ -622,8 +643,8 @@ function renderPage1() {
   const verdictEl = document.getElementById('p1-verdict');
   const wiseToBuy = threshold.isBuyingNewWise || threshold.isBuyingOldWise;
   const sunkParityPmt = threshold.sunkParity.monthlyPayment;
-  const newY10 = threshold.zeroRent10Y.newProp;
-  const oldY10 = threshold.zeroRent10Y.oldProp;
+  const newY30 = threshold.zeroRent30Y.newProp;
+  const oldY30 = threshold.zeroRent30Y.oldProp;
 
   const savingsPill = anyReadyNow
     ? `<span class="verdict-badge badge-info">儲蓄能力：已達入市門檻${newReadyNow && !oldReadyNow ? '（僅新樓）' : ''}</span>`
@@ -633,6 +654,8 @@ function renderPage1() {
   let decisionPill = '';
   let headline = '';
   let detail = '';
+
+  const sunkDiff = newY30.sunkMonthlyCost - state.monthlyRent;
 
   if (wiseToBuy && anyReadyNow) {
     statusClass = 'status-affordable';
@@ -645,23 +668,34 @@ function renderPage1() {
   } else if (!wiseToBuy && anyReadyNow) {
     statusClass = 'status-tight';
     decisionPill = `<span class="verdict-badge badge-warning">財務建議：有能力買，但現時「繼續租樓」更明智</span>`;
-    headline = `儲蓄雖足夠入市 ${formatWan(state.p1TargetPrice)}，但現時月供 ${formatHKD(newY10.monthlyPayment)} 相比月租 ${formatHKD(state.monthlyRent)} 仍偏貴`;
+    headline =
+      sunkDiff <= 0
+        ? `儲蓄足夠入市 ${formatWan(state.p1TargetPrice)} 且月消耗成本已平過租，但計及前期雜費${state.p1InvestToggle ? '及首期投資回報' : ''}，30 年淨資產仍較租樓少 ${formatHKD(Math.abs(newY30.buyAdvantage))}`
+        : `儲蓄雖足夠入市 ${formatWan(state.p1TargetPrice)}，但現時月消耗成本 ${formatHKD(newY30.sunkMonthlyCost)} 高於月租 ${formatHKD(state.monthlyRent)}`;
   } else {
     statusClass = 'status-unaffordable';
     decisionPill = `<span class="verdict-badge badge-danger">財務建議：繼續租樓更有利 · 同時儲蓄</span>`;
     headline = `現時繼續租樓（${formatHKD(state.monthlyRent)}/月）財務壓力更低，建議邊租邊儲蓄`;
   }
 
-  const beTextNew = newBE ? `約第 ${newBE} 年` : '超過 20 年';
-  const beTextOld = oldBE ? `約第 ${oldBE} 年` : '超過 20 年';
-  const sunkDiff = newY10.sunkMonthlyCost - state.monthlyRent;
-  detail = `目前目標新樓每月沉沒成本（首月利息 + 管理費）約 <strong>${formatHKD(newY10.sunkMonthlyCost)}</strong>（${
+  const beTextNew = newBE ? `約第 ${newBE} 年` : '超過 30 年';
+  const beTextOld = oldBE ? `約第 ${oldBE} 年` : '超過 30 年';
+  const trailingAdvice =
+    sunkDiff <= 0 && !wiseToBuy
+      ? `雖然目前「息+管理費」已低於月租（月供低於平手線 <strong>${formatHKD(sunkParityPmt)}</strong>），但計及印花稅、按保費${
+          state.p1InvestToggle ? `及首期資金 ${state.p1InvestRate}% 年投資回報` : ''
+        }後，30 年內仍以租樓佔優；若關閉首期投資假設或壓低買樓前期開支，買樓優勢會更明顯。`
+      : sunkDiff <= 0
+      ? `目前「息+管理費」已低於月租（月供低於平手線 <strong>${formatHKD(sunkParityPmt)}</strong>），長線自住具備防守力。`
+      : `當月供回落至約 <strong>${formatHKD(sunkParityPmt)}</strong> 以下（息+管理費 ≤ 月租），轉租為買才具明顯防守力。`;
+
+  detail = `目前目標新樓每月沉沒成本（首月利息 + 管理費）約 <strong>${formatHKD(newY30.sunkMonthlyCost)}</strong>（${
     sunkDiff > 0 ? `比月租貴 ${formatHKD(sunkDiff)}` : `比月租平 ${formatHKD(Math.abs(sunkDiff))}`
-  }）；在<strong>租金不加（0% 升幅）的 10 年對比</strong>下，買新樓淨資產比繼續租樓${
-    newY10.buyAdvantage >= 0
-      ? `多 <strong>${formatHKD(newY10.buyAdvantage)}</strong>`
-      : `少 <strong>${formatHKD(Math.abs(newY10.buyAdvantage))}</strong>`
-  }。當月供回落至約 <strong>${formatHKD(sunkParityPmt)}</strong> 以下（息+管理費 ≤ 月租），轉租為買才具明顯防守力。`;
+  }）；在 <strong>30 年資產對比</strong>下，買新樓淨資產比繼續租樓${
+    newY30.buyAdvantage >= 0
+      ? `多 <strong>${formatHKD(newY30.buyAdvantage)}</strong>`
+      : `少 <strong>${formatHKD(Math.abs(newY30.buyAdvantage))}</strong>`
+  }。${trailingAdvice}`;
 
   verdictEl.className = `verdict-banner ${statusClass}`;
   verdictEl.innerHTML = `
@@ -727,6 +761,39 @@ function renderPage1() {
       </span>
     `;
 
+    const buildRecPriceTooltip = (item) => `
+      <span class="info-tooltip-wrap tooltip-left" tabindex="0" aria-label="查看最高建議入市價位計算方式">
+        <span class="info-tooltip-icon">?</span>
+        <div class="info-tooltip-box" role="tooltip">
+          <div class="info-tooltip-title">最高建議入市價位計算方式</div>
+          <div style="color:#cbd5e1;font-size:0.73rem;margin-bottom:6px;">掃描 50%–90% 按揭成數，找出同時符合以下 4 項條件的最高樓價（優先入伙後月儲蓄 ≥ $5,000）：</div>
+          <div class="info-tooltip-row"><span>① 前期 + 應急 ≤ 儲蓄</span><span class="num">${formatHKD(item.upfrontTotal + state.p1Buffer)} ≤ ${formatHKD(state.familySavings)}</span></div>
+          <div class="info-tooltip-row"><span>② 消耗成本 &lt; 月租</span><span class="num">${formatHKD(item.monthlySunkCost)} &lt; ${formatHKD(state.monthlyRent)}</span></div>
+          <div class="info-tooltip-row"><span>③ 供款入息 DSR ≤ 50%</span><span class="num">${item.dsrPercent}% ≤ 50%</span></div>
+          <div class="info-tooltip-row"><span>④ 入伙後月儲蓄 ≥ $0</span><span class="num">${formatHKD(item.postMoveInSurplus)}/月</span></div>
+          <div class="info-tooltip-row info-tooltip-total"><span>最佳方案（借 ${item.ltvPercent}%）</span><span class="num">${formatWan(item.recommendedPrice)}</span></div>
+          <div style="color:#fbbf24;font-size:0.71rem;margin-top:4px;">再加 $1萬 觸發上限：${item.bindingConstraint}</div>
+        </div>
+      </span>
+    `;
+
+    const buildPostMoveInSavingsTooltip = (item) => `
+      <span class="info-tooltip-wrap" tabindex="0" aria-label="查看入伙後月儲蓄計算明細">
+        <span class="info-tooltip-icon">?</span>
+        <div class="info-tooltip-box" role="tooltip">
+          <div class="info-tooltip-title">${formatWan(item.recommendedPrice)} 入伙後月儲蓄明細</div>
+          <div class="info-tooltip-row"><span>家庭可用總月入</span><span class="num">${formatHKD(hh.totalNet)}</span></div>
+          <div class="info-tooltip-row"><span>每月按揭供款</span><span class="num">− ${formatHKD(item.monthlyPayment)}</span></div>
+          <div class="info-tooltip-row"><span>每月生活費</span><span class="num">− ${formatHKD(state.p2MonthlyLiving)}</span></div>
+          <div class="info-tooltip-row"><span>每月育兒開支</span><span class="num">− ${formatHKD(state.p2MonthlyChildcare)}</span></div>
+          <div class="info-tooltip-row"><span>每月管理費/雜費</span><span class="num">− ${formatHKD(item.monthlyMaintenance)}</span></div>
+          <div class="info-tooltip-row"><span>每月攤分保費 <small>(年費÷12)</small></span><span class="num">− ${formatHKD(hh.monthlyIns)}</span></div>
+          ${state.p2OtherDebt > 0 ? `<div class="info-tooltip-row"><span>其他每月債務</span><span class="num">− ${formatHKD(state.p2OtherDebt)}</span></div>` : ''}
+          <div class="info-tooltip-row info-tooltip-total" style="color:${item.postMoveInSurplus >= 0 ? '#4ade80' : '#f87171'}"><span>入伙後月儲蓄（免交租）</span><span class="num">${formatHKD(item.postMoveInSurplus)}</span></div>
+        </div>
+      </span>
+    `;
+
     const alt90Note =
       state.p1DownPaymentRatio > 0.1 && rec90.affordable
         ? `<li><span>參考：改做 9 成按揭（消耗成本亦 &lt; 月租）</span><span class="num">${formatWan(rec90.recommendedPrice)}（月供 ${formatHKD(rec90.monthlyPayment)} · 消耗 ${formatHKD(rec90.monthlySunkCost)}${buildSunkTooltip(rec90)}）</span></li>`
@@ -747,7 +814,7 @@ function renderPage1() {
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;align-items:end;margin:6px 0 12px;padding:10px 12px;background:var(--bg);border-radius:10px;">
           <div>
-            <div style="font-size:0.75rem;color:var(--text-muted);">最高建議入市價位</div>
+            <div style="font-size:0.75rem;color:var(--text-muted);">最高建議入市價位${buildRecPriceTooltip(rec)}</div>
             <div class="num" style="font-size:1.35rem;font-weight:800;color:var(--primary);">${formatWan(rec.recommendedPrice)}</div>
           </div>
           <div>
@@ -765,7 +832,7 @@ function renderPage1() {
         <ul class="breakdown-list">
           <li><span>推薦的按揭成數</span><strong class="num" style="color:var(--primary)">${rec.ltvPercent}% 按揭（首期 ${rec.downPaymentPercent}% · ${rec.needsMip ? '需按保' : '免按保'}）</strong></li>
           <li><span>消耗成本 vs 現時月租 (${formatHKD(state.monthlyRent)})</span><strong class="num" style="color:var(--success)">每月慳 ${formatHKD(rec.sunkSavingsVsRent)}（${interestDetail}）</strong></li>
-          <li><span>家庭總入息 DSR / 入伙後月盈餘</span><strong class="num" style="color:var(--success)">${rec.dsrPercent}% ✓ · 盈餘 ${formatHKD(rec.postMoveInSurplus)}/月</strong></li>
+          <li><span>家庭總入息 DSR / 入伙後月儲蓄</span><strong class="num" style="color:var(--success)">${rec.dsrPercent}% ✓ · 月儲蓄 ${formatHKD(rec.postMoveInSurplus)}/月${buildPostMoveInSavingsTooltip(rec)}</strong></li>
           <li class="total-line"><span>前期總現金開支</span><strong class="num" style="color:var(--primary)">${formatHKD(rec.upfrontTotal)}</strong></li>
           <li><span style="padding-left:12px;color:var(--text-muted);">└ 首期 (${rec.downPaymentPercent}%)</span><span class="num">${formatHKD(rec.downPayment)}</span></li>
           <li><span style="padding-left:12px;color:var(--text-muted);">└ 從價印花稅 (AVD)</span><span class="num">${formatHKD(rec.stampDuty)}</span></li>
@@ -795,10 +862,10 @@ function renderPage1() {
   `;
 
   // Rent vs Buy Monthly Payment Threshold Card
-  const fmtBe10 = (b) => {
-    if (!b.reachable) return '現時假設下（如高投資回報 / 低樓價升幅）10 年內租樓全面佔優';
-    if (b.alwaysBetter) return '現時假設下（0% 投資回報 + 樓價升值）10 年買樓普遍佔優，惟仍宜參考「息平過租」月供門檻';
-    if (b.isMinimumPrice) return `需樓價達 ${formatWan(b.price)} 以上（月供 ${formatHKD(b.monthlyPayment)}）才因槓桿升值打和，風險較高`;
+  const fmtBe30 = (b) => {
+    if (!b.reachable) return '現時假設下 30 年內租樓全面佔優';
+    if (b.alwaysBetter) return '現時假設下 30 年買樓普遍佔優，惟仍宜參考「息平過租」月供門檻';
+    if (b.isMinimumPrice) return `需樓價達 ${formatWan(b.price)} 以上（月供 ${formatHKD(b.monthlyPayment)}）才打和，風險較高`;
     return `月供 ≤ <strong>${formatHKD(b.monthlyPayment)}</strong>（對應樓價約 <strong>${formatWan(b.price)}</strong>）`;
   };
 
@@ -806,7 +873,7 @@ function renderPage1() {
     <div class="card-header">
       <div>
         <h2 class="card-title">幾時應該租 vs 幾時應該買？— 月供轉捩點分析</h2>
-        <p class="card-subtitle">比較「現時月租 ${formatHKD(state.monthlyRent)}」與「目標樓價月供 ${formatHKD(newY10.monthlyPayment)}」，判斷轉租為買的合理月供水平</p>
+        <p class="card-subtitle">比較「現時月租 ${formatHKD(state.monthlyRent)}」與「目標樓價月供 ${formatHKD(newY30.monthlyPayment)}」，判斷轉租為買的合理月供水平</p>
       </div>
     </div>
     <div class="compare-grid">
@@ -815,46 +882,88 @@ function renderPage1() {
         <ul class="breakdown-list" style="margin-top:4px;">
           <li>
             <span>目前目標新樓月供</span>
-            <strong class="num">${formatHKD(newY10.monthlyPayment)} / 月（比月租多付 ${formatHKD(newY10.monthlyPayment - state.monthlyRent)}）</strong>
+            <strong class="num">${formatHKD(newY30.monthlyPayment)} / 月（比月租多付 ${formatHKD(newY30.monthlyPayment - state.monthlyRent)}）</strong>
           </li>
           <li>
             <span>①「息+管理費 ≤ 月租」防守門檻</span>
             <strong class="num" style="color:var(--primary)">月供 ≤ ${formatHKD(sunkParityPmt)}（約 ${formatWan(threshold.sunkParity.price)} 樓）</strong>
           </li>
           <li>
-            <span>② 10年 0% 加租打和（新樓）</span>
-            <span class="num">${fmtBe10(threshold.breakeven10YNew)}</span>
+            <span>② 30 年總資產打和（新樓）</span>
+            <span class="num">${fmtBe30(threshold.breakeven30YNew)}</span>
           </li>
           <li>
-            <span>③ 10年 0% 加租打和（舊樓）</span>
-            <span class="num">${fmtBe10(threshold.breakeven10YOld)}</span>
+            <span>③ 30 年總資產打和（舊樓）</span>
+            <span class="num">${fmtBe30(threshold.breakeven30YOld)}</span>
           </li>
         </ul>
       </div>
       <div class="callout ${wiseToBuy ? 'info' : 'warn'}">
         <div style="font-weight:700;margin-bottom:6px;">⚖️ 租定買決策準則</div>
         <ul style="margin:6px 0 0;padding-left:18px;font-size:0.84rem;line-height:1.65;">
-          <li><strong>應該繼續租樓：</strong>當「首月利息 + 管理費 (${formatHKD(newY10.sunkMonthlyCost)})」高於月租 (${formatHKD(state.monthlyRent)})、預期短期內（&lt;5–7年）換樓／搬遷，或你懂得將首期與每月省下的差額作穩健投資。</li>
-          <li><strong>應該考慮轉租為買：</strong>當月供跌近 <strong>${formatHKD(sunkParityPmt)}</strong> 以下（供息平過租）、計劃自住長線持有 10 年以上，且不願承受業主加租或被迫搬遷風險。</li>
+          <li><strong>應該繼續租樓：</strong>當「首月利息 + 管理費 (${formatHKD(newY30.sunkMonthlyCost)})」高於月租 (${formatHKD(state.monthlyRent)})、預期短期內（&lt;5–7年）換樓／搬遷，或你懂得將首期與每月省下的差額作穩健投資。</li>
+          <li><strong>應該考慮轉租為買：</strong>當月供跌近 <strong>${formatHKD(sunkParityPmt)}</strong> 以下（供息平過租）、計劃自住長線持有，且不願承受業主加租或被迫搬遷風險。</li>
           <li><strong>切記：</strong>「有能力買（儲蓄夠）」只代表具備入場券，<strong>不等於現在買就是最明智的財務決定</strong>。</li>
         </ul>
       </div>
     </div>
   `;
 
-  // 10-Year Asset Comparison strictly under 0% Rent Growth (Table)
+  // 30-Year Asset Comparison strictly under 0% Rent Growth (Table)
   const isZeroRentNew = state.p1ZeroRentType !== 'old';
-  const activeZeroRent = isZeroRentNew ? newY10 : oldY10;
+  const activeZeroRent = isZeroRentNew ? newY30 : oldY30;
   const zeroRentRowsHtml = activeZeroRent.yearly
-    .map((r) => {
-      const highlight = r.year === 10 ? ' class="row-highlight"' : '';
+    .map((r, idx) => {
+      const highlight = r.year === 30 ? ' class="row-highlight"' : '';
+      const dirCls = idx < 3 ? ' tooltip-down' : '';
+
+      const sunkCostTooltip = `
+        <span class="info-tooltip-wrap${dirCls}" tabindex="0" aria-label="查看第 ${r.year} 年買樓累積消耗成本明細">
+          <span class="info-tooltip-icon">?</span>
+          <div class="info-tooltip-box" role="tooltip">
+            <div class="info-tooltip-title">第 ${r.year} 年買樓累積消耗成本</div>
+            <div class="info-tooltip-row"><span>前期雜費及按保費</span><span class="num">${formatHKD(r.upfrontSunkCosts)}</span></div>
+            <div class="info-tooltip-row"><span>累積按揭利息</span><span class="num">+ ${formatHKD(r.cumulativeInterestPaid)}</span></div>
+            <div class="info-tooltip-row"><span>累積管理費（年增 2%）</span><span class="num">+ ${formatHKD(r.cumulativeMaintenancePaid)}</span></div>
+            <div class="info-tooltip-row info-tooltip-total"><span>買樓累積消耗成本</span><span class="num">${formatHKD(r.cumulativeBuySunkCost)}</span></div>
+          </div>
+        </span>
+      `;
+
+      const renterCashTooltip = `
+        <span class="info-tooltip-wrap${dirCls}" tabindex="0" aria-label="查看第 ${r.year} 年租樓手頭累積現金明細">
+          <span class="info-tooltip-icon">?</span>
+          <div class="info-tooltip-box" role="tooltip">
+            <div class="info-tooltip-title">第 ${r.year} 年租樓手頭累積現金</div>
+            <div class="info-tooltip-row"><span>初始本金（買樓淨前期現金）</span><span class="num">${formatHKD(r.initialRenterCapital)}</span></div>
+            <div class="info-tooltip-row"><span>累積供租差額儲蓄</span><span class="num">${r.cumulativeMonthlyDiff >= 0 ? '+ ' : '− '}${formatHKD(Math.abs(r.cumulativeMonthlyDiff))}</span></div>
+            ${state.p1InvestToggle ? `<div class="info-tooltip-row"><span>累積投資回報 (${state.p1InvestRate}%/年)</span><span class="num">${r.cumulativeInvestReturn >= 0 ? '+ ' : '− '}${formatHKD(Math.abs(r.cumulativeInvestReturn))}</span></div>` : ''}
+            <div class="info-tooltip-row info-tooltip-total" style="color:#4ade80"><span>租樓手頭累積現金</span><span class="num">${formatHKD(r.renterNetWorth)}</span></div>
+          </div>
+        </span>
+      `;
+
+      const equityTooltip = `
+        <span class="info-tooltip-wrap${dirCls}" tabindex="0" aria-label="查看第 ${r.year} 年買樓累積物業淨值明細">
+          <span class="info-tooltip-icon">?</span>
+          <div class="info-tooltip-box" role="tooltip">
+            <div class="info-tooltip-title">第 ${r.year} 年買樓累積物業淨值</div>
+            <div class="info-tooltip-row"><span>現時樓價</span><span class="num">${formatHKD(r.propertyValue)}</span></div>
+            <div class="info-tooltip-row"><span>尚欠按揭餘額</span><span class="num">− ${formatHKD(r.remainingLoan)}</span></div>
+            <div class="info-tooltip-row info-tooltip-total" style="color:#60a5fa"><span>買樓累積物業淨值</span><span class="num">${formatHKD(r.equityAtCost)}</span></div>
+            <div class="info-tooltip-row" style="margin-top:4px;color:#94a3b8;font-size:0.72rem;"><span>已付首期 / 累積還本</span><span class="num">${formatHKD(r.downPayment)} / ${formatHKD(r.cumulativePrincipalPaid)}</span></div>
+            <div class="info-tooltip-row" style="color:#94a3b8;font-size:0.72rem;"><span>扣 1% 賣樓佣金後淨值</span><span class="num">${formatHKD(r.buyerNetWorth)}</span></div>
+          </div>
+        </span>
+      `;
+
       return `
         <tr${highlight}>
           <td><strong>第 ${r.year} 年</strong></td>
           <td class="num">${formatHKD(r.cumulativeRentPaid)}</td>
-          <td class="num">${formatHKD(r.cumulativeBuySunkCost)}</td>
-          <td class="num" style="color:var(--success);font-weight:600">${formatHKD(r.renterNetWorth)}</td>
-          <td class="num" style="color:var(--primary);font-weight:600">${formatHKD(r.equityAtCost)}</td>
+          <td class="num">${formatHKD(r.cumulativeBuySunkCost)}${sunkCostTooltip}</td>
+          <td class="num" style="color:var(--success);font-weight:600">${formatHKD(r.renterNetWorth)}${renterCashTooltip}</td>
+          <td class="num" style="color:var(--primary);font-weight:600">${formatHKD(r.equityAtCost)}${equityTooltip}</td>
         </tr>
       `;
     })
@@ -864,8 +973,8 @@ function renderPage1() {
   zeroRentCard.innerHTML = `
     <div class="card-header">
       <div>
-        <h2 class="card-title">租金不加（0% 升幅）下的 10 年資產對比</h2>
-        <p class="card-subtitle">假設未來 10 年月租維持 ${formatHKD(state.monthlyRent)} 不變（0% 加租），比較「${isZeroRentNew ? '買新樓' : '買舊樓'}（${formatWan(state.p1TargetPrice)}，月供 ${formatHKD(activeZeroRent.monthlyPayment)}）」與繼續租樓；${
+        <h2 class="card-title">30 年租樓 vs 買樓資產對比</h2>
+        <p class="card-subtitle">以現時月租 ${formatHKD(state.monthlyRent)} 及樓價 ${formatWan(state.p1TargetPrice)}（月供 ${formatHKD(activeZeroRent.monthlyPayment)}）比較「${isZeroRentNew ? '買新樓' : '買舊樓'}」與繼續租樓；${
           state.p1InvestToggle ? `租樓資金按年化 ${state.p1InvestRate}% 複息滾存` : '租樓資金不作投資（純現金儲蓄）'
         }</p>
       </div>
@@ -880,9 +989,36 @@ function renderPage1() {
           <tr>
             <th>持有年期</th>
             <th class="num">租樓累積純支出（有去無回）</th>
-            <th class="num">買樓累積消耗成本（印花稅+利息+管理費差餉）</th>
-            <th class="num">租樓手頭累積現金（本金+差額儲蓄）</th>
-            <th class="num">買樓累積物業淨值（首期+已還本金）</th>
+            <th class="num">
+              買樓累積消耗成本（印花稅+利息+管理費差餉）
+              <span class="info-tooltip-wrap tooltip-down" tabindex="0" aria-label="買樓累積消耗成本計算公式">
+                <span class="info-tooltip-icon">?</span>
+                <div class="info-tooltip-box" role="tooltip">
+                  <div class="info-tooltip-title">買樓累積消耗成本公式</div>
+                  <div>前期非本金開支（印花稅 + 律師費 + 火險 + 佣金 + 裝修 − 回贈 + 按保費）+ 累積按揭利息 + 累積管理費（按每年 +2% 通脹）</div>
+                </div>
+              </span>
+            </th>
+            <th class="num">
+              租樓手頭累積現金（本金+差額儲蓄）
+              <span class="info-tooltip-wrap tooltip-down" tabindex="0" aria-label="租樓手頭累積現金計算公式">
+                <span class="info-tooltip-icon">?</span>
+                <div class="info-tooltip-box" role="tooltip">
+                  <div class="info-tooltip-title">租樓手頭累積現金公式</div>
+                  <div>初始本金（省下的買樓淨前期現金）+ 累積每月供租差額（買樓月供＋管理費 − 月租）${state.p1InvestToggle ? `+ 累積年化 ${state.p1InvestRate}% 投資複息回報` : '（不作投資，純現金儲蓄）'}</div>
+                </div>
+              </span>
+            </th>
+            <th class="num">
+              買樓累積物業淨值（首期+已還本金）
+              <span class="info-tooltip-wrap tooltip-down" tabindex="0" aria-label="買樓累積物業淨值計算公式">
+                <span class="info-tooltip-icon">?</span>
+                <div class="info-tooltip-box" role="tooltip">
+                  <div class="info-tooltip-title">買樓累積物業淨值公式</div>
+                  <div>現時樓價 − 尚欠按揭餘額（等同已付首期 + 累積已還本金 − 按保加借額，未計 1% 賣樓佣金）</div>
+                </div>
+              </span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -891,7 +1027,7 @@ function renderPage1() {
       </table>
     </div>
     <p class="text-muted" style="margin:10px 0 0;font-size:0.8rem;">
-      註：「買樓累積物業淨值（首期+已還本金）」以樓價不變計算（已扣除按保費）；若同時計入樓價每年升幅 ${state.p1PropGrowth}% 及賣樓 1% 佣金，第 10 年預計物業淨值為 <strong>${formatHKD(activeZeroRent.buyerNetWorth)}</strong>（相比租樓 ${activeZeroRent.buyAdvantage >= 0 ? `多 ${formatHKD(activeZeroRent.buyAdvantage)}` : `少 ${formatHKD(Math.abs(activeZeroRent.buyAdvantage))}`}）。
+      註：「買樓累積物業淨值（首期+已還本金）」以現時樓價計算（已扣除按保費）；若同時扣除賣樓 1% 佣金，第 30 年預計物業淨值為 <strong>${formatHKD(activeZeroRent.buyerNetWorth)}</strong>（相比租樓 ${activeZeroRent.buyAdvantage >= 0 ? `多 ${formatHKD(activeZeroRent.buyAdvantage)}` : `少 ${formatHKD(Math.abs(activeZeroRent.buyAdvantage))}`}）。
     </p>
   `;
 
@@ -969,12 +1105,15 @@ function getPage2BaseParams(type) {
     monthlyRent: state.monthlyRent,
     monthlyLiving: state.p2MonthlyLiving,
     monthlyChildcare: state.p2MonthlyChildcare,
+    monthlyMaintenance: state.p1MonthlyMaint,
     annualInsurance: state.p2AnnualInsurance,
     includeInsuranceInCashflow: true,
     familySavings: state.familySavings,
     householdNetIncome: hh.totalNet,
     otherMonthlyDebt: state.p2OtherDebt,
     offPlanMonths: isNew ? state.p2OffPlanMonths : 0,
+    paymentMethod: isNew ? state.p2PaymentMethod || 'immediate' : 'immediate',
+    offPlanTargetMonthlySavings: state.p2OffPlanTargetSavings,
     minSafetyBuffer: state.p1Buffer,
   };
 }
@@ -990,12 +1129,12 @@ function renderCompareCard(title, badgeClass, cardClass, ev, strategyNote) {
       : 'badge-danger';
 
   const offPlanRow =
-    ev.propertyType === 'new' && state.p2OffPlanMonths > 0
+    ev.propertyType === 'new' && ev.effectiveOffPlan > 0
       ? `
         <li>
-          <span>樓花期 (${state.p2OffPlanMonths}個月) 邊租邊供月淨流</span>
-          <strong class="num" style="color:${ev.monthlyCashflowOffPlan >= 0 ? 'var(--success)' : 'var(--danger)'}">
-            ${formatHKD(ev.monthlyCashflowOffPlan)} / 月
+          <span>樓花期 (${ev.effectiveOffPlan}個月 · ${ev.paymentMethod === 'stage' ? '建期' : '即供'}) 內月儲蓄</span>
+          <strong class="num" style="color:${ev.passOffPlanSavings ? 'var(--success)' : 'var(--warning)'}">
+            ${formatHKD(ev.offPlanMonthlySavings)} / 月 ${ev.passOffPlanSavings ? '✓' : '⚠️'}
           </strong>
         </li>
         <li>
@@ -1069,7 +1208,7 @@ function renderCompareCard(title, badgeClass, cardClass, ev, strategyNote) {
         </li>
         ${offPlanRow}
         <li>
-          <span>入伙自住後每月淨盈餘</span>
+          <span>入伙後月儲蓄</span>
           <strong class="num" style="color:${ev.monthlyCashflowPostMoveIn >= 5000 ? 'var(--success)' : 'var(--warning)'}">
             ${formatHKD(ev.monthlyCashflowPostMoveIn)} / 月
           </strong>
@@ -1121,7 +1260,7 @@ function renderPage2() {
           ${newCeiling.maxStretch > newCeiling.maxSafe ? `新樓極限可伸展至 ${formatWan(newCeiling.maxStretch)}；` : ''}
           ${oldCeiling.maxStretch > oldCeiling.maxSafe ? `舊樓極限可伸展至 ${formatWan(oldCeiling.maxStretch)}；` : ''}
           若堅持<strong>免按保 7 成按揭（首期 30%）</strong>，目前儲蓄可安全買入約 ${newCeiling.maxNoMipSafe ? formatWan(newCeiling.maxNoMipSafe) : '$400萬以下'} 新樓。
-          ${state.p2OffPlanMonths > 12 ? '<br/><strong style="color:var(--danger)">⚠️ 注意：新樓樓花期超過 12 個月，HKMC 按揭保險一般不批高成數即供按揭，系統已自動以 7 成按揭上限評估新樓。</strong>' : ''}
+          ${state.p2PaymentMethod !== 'stage' && state.p2OffPlanMonths > 12 ? '<br/><strong style="color:var(--danger)">⚠️ 注意：新樓即供樓花期超過 12 個月，HKMC 按揭保險一般不批高成數即供按揭，系統已自動以 7 成按揭上限評估新樓（如改選「建期」付款則不受此限）。</strong>' : ''}
         </p>
       </div>
     </div>
@@ -1141,12 +1280,15 @@ function renderPage2() {
   // Update auto-calculated MIP rate display in sidebar based on active tab
   const isPage1Active = document.getElementById('page1')?.classList.contains('active');
   let activeMipRate = 0;
+  let activeNeedsMip = false;
   let mipHintText = '';
   if (isPage1Active) {
     const dpPct = Math.round(state.p1DownPaymentRatio * 100);
     const ltvPct = 100 - dpPct;
+    const activeLtv = Math.max(0, 1 - state.p1DownPaymentRatio);
+    activeNeedsMip = activeLtv > 0.7001;
     const p1Mip = getHkmcMipRates({
-      ltv: Math.max(0, 1 - state.p1DownPaymentRatio),
+      ltv: activeLtv,
       loanYears: state.p1LoanYears,
       isFirstTime: true,
     });
@@ -1155,6 +1297,7 @@ function renderPage2() {
   } else {
     const dpPct = Math.round(focusEval.downPaymentRatio * 100);
     const ltvPct = Math.round(focusEval.ltv * 100);
+    activeNeedsMip = focusEval.ltv > 0.7001;
     activeMipRate =
       state.p2MipMode === 'annual' ? focusEval.mip.annualFirstRate || 0 : focusEval.mip.rate || 0;
     mipHintText = state.p2AutoDp
@@ -1166,6 +1309,8 @@ function renderPage2() {
   setVal('p2-mip-rate', activeMipRatePct);
   const mipHintEl = document.getElementById('p2-mip-rate-hint');
   if (mipHintEl) mipHintEl.textContent = mipHintText;
+  const mipRowEl = document.getElementById('p2-mip-row');
+  if (mipRowEl) mipRowEl.style.display = activeNeedsMip ? '' : 'none';
 
   // Compare 70% LTV vs 90% LTV total outlay difference (directly answering Excel note!)
   const ev70 = focusPlan.allOptions.find((o) => Math.abs(o.ltv - 0.7) < 0.01);
@@ -1191,7 +1336,9 @@ function renderPage2() {
     living: state.p2MonthlyLiving,
     childcare: state.p2MonthlyChildcare,
     insurance: hh.monthlyIns,
+    maintenance: state.p1MonthlyMaint,
     mortgage: focusEval.monthlyPayment,
+    offPlanMortgage: focusEval.offPlanMortgagePayment,
     isRentingNow: state.p2IsRentingNow,
     offPlanMonths: focusIsNew ? state.p2OffPlanMonths : 0,
   });
@@ -1199,6 +1346,8 @@ function renderPage2() {
   renderLtvComparisonChart('chart-ltv-compare', focusPlan.allOptions);
 
   // Render Affordability Matrix Table across prices
+  const offPlanTh = document.getElementById('p2-matrix-offplan-th');
+  if (offPlanTh) offPlanTh.style.display = focusIsNew ? '' : 'none';
   document.getElementById('p2-matrix-title').textContent = state.p2AutoDp
     ? `不同樓價負擔能力矩陣 — ${focusIsNew ? '新樓' : '舊樓'}（自動推薦最佳按揭成數）`
     : `不同樓價負擔能力矩陣 — ${focusIsNew ? '新樓' : '舊樓'}（手動指定 ${manualDpPct}% 首期）`;
@@ -1214,8 +1363,11 @@ function renderPage2() {
 
   document.getElementById('p2-matrix-body').innerHTML = matrixPrices
     .map((price, idx) => {
-      const r = state.p2AutoDp
-        ? findBestMortgagePlan({ ...focusBase, price }).recommended
+      const plan = state.p2AutoDp
+        ? findBestMortgagePlan({ ...focusBase, price })
+        : null;
+      const r = plan
+        ? plan.recommended
         : evaluateScenario({
             ...focusBase,
             price,
@@ -1229,6 +1381,47 @@ function renderPage2() {
           ? 'badge-warning'
           : 'badge-danger';
       const tooltipDirCls = idx < 3 ? ' tooltip-down' : '';
+
+      const ltvPct = Math.round(r.ltv * 100);
+      const dpPct = Math.round(r.downPaymentRatio * 100);
+      const maxLtvPct = Math.round(r.maxRule.maxLtv * 100);
+      const minDownPct = Math.max(10, Math.round((1 - r.maxRule.maxLtv) * 100));
+      let planReasonHtml = '';
+      if (plan) {
+        const selectedIdx = plan.allOptions.findIndex(
+          (opt) => Math.abs(opt.downPaymentRatio - r.downPaymentRatio) < 0.0001
+        );
+        const higherOpt = selectedIdx > 0 ? plan.allOptions[selectedIdx - 1] : null;
+        if (r.status === 'affordable') {
+          if (dpPct >= 30) {
+            planReasonHtml = `<div style="margin-top:4px;color:#4ade80;font-size:0.74rem;">✓ 首期 30%（70% 按揭）已達標並免按保，無需再借高成數。</div>`;
+          } else if (higherOpt) {
+            const higherDpPct = Math.round(higherOpt.downPaymentRatio * 100);
+            const whyNotHigher = higherOpt.reasons.length
+              ? higherOpt.reasons.join('；')
+              : '未通過全部財務門檻';
+            planReasonHtml = `<div style="margin-top:4px;color:#4ade80;font-size:0.74rem;">✓ 此為最高達標首期（再加 1% 至首期 ${higherDpPct}% 會因：${whyNotHigher}）。</div>`;
+          }
+        } else {
+          planReasonHtml = `<div style="margin-top:4px;color:#fbbf24;font-size:0.74rem;">⚠ 30%–${minDownPct}% 均未完全達標，已挑選最接近可行方案${r.reasons.length ? `（限制：${r.reasons[0]}）` : ''}。</div>`;
+        }
+      } else {
+        planReasonHtml = `<div style="margin-top:4px;color:#94a3b8;font-size:0.74rem;">手動模式：依側邊欄「預算首期成數」固定為首期 ${dpPct}%（按揭 ${ltvPct}%）。</div>`;
+      }
+
+      const planTooltip = `
+        <span class="info-tooltip-wrap tooltip-left${tooltipDirCls}" tabindex="0" aria-label="查看建議方案計算依據">
+          <span class="info-tooltip-icon">?</span>
+          <div class="info-tooltip-box" role="tooltip">
+            <div class="info-tooltip-title">${formatWan(price)} 方案計算 (${ltvPct}% 按揭 / ${dpPct}% 首期)</div>
+            <div class="info-tooltip-row"><span>法定最高按揭成數</span><span class="num">${maxLtvPct}% (最低首期 ${minDownPct}%)</span></div>
+            <div class="info-tooltip-row"><span>掃描範圍 (1% 步進)</span><span class="num">${plan ? `首期 30% → ${minDownPct}%` : '手動指定'}</span></div>
+            <div class="info-tooltip-row"><span>首期金額 (${dpPct}%)</span><span class="num">${formatHKD(r.upfront.downPayment)}</span></div>
+            <div class="info-tooltip-row"><span>基本貸款額 (${ltvPct}%)</span><span class="num">${formatHKD(r.baseLoan)}</span></div>
+            ${planReasonHtml}
+          </div>
+        </span>
+      `;
 
       const upfrontTooltip = `
         <span class="info-tooltip-wrap${tooltipDirCls}" tabindex="0" aria-label="查看前期總開支明細">
@@ -1299,6 +1492,7 @@ function renderPage2() {
             <div class="info-tooltip-row"><span>每月按揭供款</span><span class="num">− ${formatHKD(r.monthlyPayment)}</span></div>
             <div class="info-tooltip-row"><span>每月生活費</span><span class="num">− ${formatHKD(focusBase.monthlyLiving)}</span></div>
             <div class="info-tooltip-row"><span>每月育兒開支</span><span class="num">− ${formatHKD(focusBase.monthlyChildcare)}</span></div>
+            <div class="info-tooltip-row"><span>每月管理費/雜費</span><span class="num">− ${formatHKD(r.monthlyMaintenance)}</span></div>
             <div class="info-tooltip-row"><span>每月攤分保費 <small>(年費÷12)</small></span><span class="num">− ${formatHKD(r.monthlyInsurance)}</span></div>
             ${r.monthlyAnnualMip > 0 ? `<div class="info-tooltip-row"><span>每年繳交按保費 <small>(÷12)</small></span><span class="num">− ${formatHKD(r.monthlyAnnualMip)}</span></div>` : ''}
             ${focusBase.otherMonthlyDebt > 0 ? `<div class="info-tooltip-row"><span>其他每月債務</span><span class="num">− ${formatHKD(focusBase.otherMonthlyDebt)}</span></div>` : ''}
@@ -1307,6 +1501,36 @@ function renderPage2() {
         </span>
       `;
 
+      const offPlanCell = focusIsNew
+        ? (() => {
+            if (r.effectiveOffPlan <= 0 || r.offPlanMonthlySavings === null) {
+              return `<td class="num text-muted">—</td>`;
+            }
+            const balancePerMonth = r.cashAfterUpfront / r.effectiveOffPlan;
+            const offPlanTooltip = `
+              <span class="info-tooltip-wrap${tooltipDirCls}" tabindex="0" aria-label="查看樓花期內月儲蓄明細">
+                <span class="info-tooltip-icon">?</span>
+                <div class="info-tooltip-box" role="tooltip">
+                  <div class="info-tooltip-title">${formatWan(price)} 樓花期內月儲蓄明細 (${r.effectiveOffPlan}個月 · ${r.paymentMethod === 'stage' ? '建期' : '即供'})</div>
+                  <div class="info-tooltip-row"><span>家庭可用總月入</span><span class="num">${formatHKD(focusBase.householdNetIncome)}</span></div>
+                  <div class="info-tooltip-row"><span>按揭每月供款額${r.paymentMethod === 'stage' ? ' <small>(建期免供)</small>' : ''}</span><span class="num">− ${formatHKD(r.offPlanMortgagePayment)}</span></div>
+                  ${r.rentDuringOffPlan > 0 ? `<div class="info-tooltip-row"><span>現時月租</span><span class="num">− ${formatHKD(r.rentDuringOffPlan)}</span></div>` : ''}
+                  <div class="info-tooltip-row"><span>每月生活費</span><span class="num">− ${formatHKD(focusBase.monthlyLiving)}</span></div>
+                  <div class="info-tooltip-row"><span>每月育兒開支</span><span class="num">− ${formatHKD(focusBase.monthlyChildcare)}</span></div>
+                  <div class="info-tooltip-row"><span>買後餘額 ÷ 樓花期 <small>(${formatHKD(r.cashAfterUpfront)}÷${r.effectiveOffPlan})</small></span><span class="num">${balancePerMonth >= 0 ? '+ ' : '− '}${formatHKD(Math.abs(balancePerMonth))}</span></div>
+                  <div class="info-tooltip-row info-tooltip-total" style="color:${r.passOffPlanSavings ? '#4ade80' : '#fbbf24'}"><span>樓花期內月儲蓄 (${r.passOffPlanSavings ? '>' : '≤'} 目標 ${formatHKD(r.offPlanTargetMonthlySavings)})</span><span class="num">${formatHKD(r.offPlanMonthlySavings)}</span></div>
+                </div>
+              </span>
+            `;
+            const color = r.passOffPlanSavings
+              ? 'var(--success)'
+              : r.offPlanMonthlySavings >= 0
+              ? 'var(--warning)'
+              : 'var(--danger)';
+            return `<td class="num" style="color:${color}">${formatHKD(r.offPlanMonthlySavings)}${offPlanTooltip}</td>`;
+          })()
+        : '';
+
       const statusTooltipBody =
         r.reasons.length > 0
           ? r.reasons.map((msg) => `<div style="padding:2px 0;color:#fca5a5;">• ${msg}</div>`).join('')
@@ -1314,6 +1538,7 @@ function renderPage2() {
               <div style="padding:2px 0;color:#86efac;">✓ 按揭成數符合上限 (${Math.round(r.maxRule.maxLtv * 100)}%)</div>
               <div style="padding:2px 0;color:#86efac;">✓ DSR ${(r.dsr * 100).toFixed(1)}% ≤ 45% 具緩衝</div>
               <div style="padding:2px 0;color:#86efac;">✓ 買後及交樓結餘 ≥ 應急儲備 (${formatHKD(focusBase.minSafetyBuffer)})</div>
+              ${focusIsNew && r.effectiveOffPlan > 0 ? `<div style="padding:2px 0;color:#86efac;">✓ 樓花期內月儲蓄 &gt; 目標 (${formatHKD(r.offPlanTargetMonthlySavings)})</div>` : ''}
               <div style="padding:2px 0;color:#86efac;">✓ 入伙後月儲蓄 ≥ $5,000</div>
             `;
 
@@ -1330,12 +1555,13 @@ function renderPage2() {
       return `
         <tr class="${isSelected ? 'highlight-row' : ''}">
           <td class="num"><strong>${formatWan(price)}</strong>${isSelected ? ' ★' : ''}</td>
-          <td class="num">借 ${Math.round(r.ltv * 100)}% / 首期 ${Math.round(r.downPaymentRatio * 100)}% ${r.mip.needsMip ? '(按保)' : '(免按保)'}</td>
+          <td class="num">借 ${ltvPct}% / 首期 ${dpPct}% ${r.mip.needsMip ? '(按保)' : '(免按保)'}${planTooltip}</td>
           <td class="num">${formatHKD(r.upfront.stampDuty)}</td>
           <td class="num">${formatHKD(r.upfront.total)}${upfrontTooltip}</td>
           <td class="num" style="color:${r.cashAfterUpfront >= 0 ? 'var(--success)' : 'var(--danger)'}">${formatHKD(r.cashAfterUpfront)}${balanceTooltip}</td>
           <td class="num"><strong>${formatHKD(r.monthlyPayment)}</strong>${paymentTooltip}</td>
           <td class="num" style="color:${r.passDsr ? 'var(--success)' : 'var(--danger)'}">${(r.dsr * 100).toFixed(1)}%${dsrTooltip}</td>
+          ${offPlanCell}
           <td class="num" style="color:${r.monthlyCashflowPostMoveIn >= 0 ? 'var(--success)' : 'var(--danger)'}">${formatHKD(r.monthlyCashflowPostMoveIn)}${savingsTooltip}</td>
           <td><span class="verdict-badge ${badgeCls}">${r.statusLabel}</span>${statusTooltip}</td>
         </tr>
@@ -1345,6 +1571,35 @@ function renderPage2() {
 }
 
 function renderPage4() {
+  const effectiveLtvPct =
+    state.hsbcLoanMode === 'percent'
+      ? Number(state.hsbcLoanPct) || 0
+      : state.hsbcPrice > 0
+      ? ((Number(state.hsbcLoanAmt) || 0) / state.hsbcPrice) * 100
+      : 0;
+  const hsbcNeedsMip = effectiveLtvPct > 70.0001;
+  const mipWrap = document.getElementById('hsbc-mip-option-wrap');
+  const mipSelect = document.getElementById('hsbc-mip-option');
+  const mipNoneOpt = mipSelect ? mipSelect.querySelector('option[value="none"]') : null;
+
+  if (hsbcNeedsMip) {
+    if (!state.hsbcMipOption || state.hsbcMipOption === 'none') {
+      state.hsbcMipOption = state.hsbcLastMipOption || 'finance';
+    }
+    state.hsbcLastMipOption = state.hsbcMipOption;
+    if (mipNoneOpt) mipNoneOpt.hidden = true;
+    if (mipSelect) mipSelect.value = state.hsbcMipOption;
+    if (mipWrap) mipWrap.style.display = '';
+  } else {
+    if (state.hsbcMipOption && state.hsbcMipOption !== 'none') {
+      state.hsbcLastMipOption = state.hsbcMipOption;
+    }
+    state.hsbcMipOption = 'none';
+    if (mipNoneOpt) mipNoneOpt.hidden = false;
+    if (mipSelect) mipSelect.value = 'none';
+    if (mipWrap) mipWrap.style.display = 'none';
+  }
+
   const res = calculateHsbcMortgage({
     propertyPrice: state.hsbcPrice,
     isFirstTimeHkpr: state.hsbcFirstTime,
