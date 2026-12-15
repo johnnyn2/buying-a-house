@@ -746,6 +746,8 @@ export function findRecommendedPriceCeiling(baseParams) {
 export function simulateRentVsBuy({
   targetPrice = 7_000_000,
   downPaymentRatio = 0.2,
+  newDownPaymentRatio = downPaymentRatio,
+  oldDownPaymentRatio = downPaymentRatio,
   monthlyRent = 17_500,
   investSavings = false,
   investReturnRate = 0.05,
@@ -772,13 +774,14 @@ export function simulateRentVsBuy({
 
   const simulateBuy = (type) => {
     const isNew = type === 'new';
+    const scenarioDownPaymentRatio = isNew ? newDownPaymentRatio : oldDownPaymentRatio;
     const commRate = isNew ? (newCommission ? 0.01 : 0) : (oldCommission ? 0.01 : 0);
     const renoCost = isNew
       ? (newRenovation ? newRenovationCost : 0)
       : (oldRenovation ? oldRenovationCost : 0);
     const rebate = isNew ? targetPrice * newRebateRate : 0;
 
-    const ltv = Math.max(0, 1 - downPaymentRatio);
+    const ltv = Math.max(0, 1 - scenarioDownPaymentRatio);
     const baseLoan = targetPrice * ltv;
     const mip = calculateMipPremium(baseLoan, ltv, mipRate, 1.0, { loanYears, isFirstTime: true });
     const totalLoan = baseLoan + (mip.needsMip ? mip.netPremium : 0);
@@ -786,7 +789,7 @@ export function simulateRentVsBuy({
 
     const upfront = calculateUpfrontCosts({
       price: targetPrice,
-      downPaymentRatio,
+      downPaymentRatio: scenarioDownPaymentRatio,
       legalFee,
       fireInsuranceRate,
       commissionRate: commRate,
@@ -921,6 +924,7 @@ export function buildSavingsLadder({
   currentSavings = 1_475_301,
   monthlySavingsCapacity = 36_000,
   downPaymentRatio = 0.2,
+  autoMortgageParams = null,
   legalFee = 10_000,
   fireInsuranceRate = 0.0003,
   newCommission = false,
@@ -933,28 +937,36 @@ export function buildSavingsLadder({
   newHandoverMiscCost = 0,
   safetyBuffer = 0,
 }) {
-  return prices.map((price) => {
-    const newUp = calculateUpfrontCosts({
+  const purchaseAt = (price, propertyType) => {
+    const isNew = propertyType === 'new';
+    const costs = {
       price,
-      downPaymentRatio,
       legalFee,
       fireInsuranceRate,
-      commissionRate: newCommission ? 0.01 : 0,
-      renovationCost: newRenovation ? newRenovationCost : 0,
+      commissionRate: (isNew ? newCommission : oldCommission) ? 0.01 : 0,
+      renovationCost: isNew
+        ? (newRenovation ? newRenovationCost : 0)
+        : (oldRenovation ? oldRenovationCost : 0),
       furnitureMovingCost,
-      newHandoverMiscCost,
-    });
-    const oldUp = calculateUpfrontCosts({
-      price,
-      downPaymentRatio,
-      legalFee,
-      fireInsuranceRate,
-      commissionRate: oldCommission ? 0.01 : 0,
-      renovationCost: oldRenovation ? oldRenovationCost : 0,
-      furnitureMovingCost,
-      newHandoverMiscCost: 0,
-    });
+      newHandoverMiscCost: isNew ? newHandoverMiscCost : 0,
+    };
+    if (autoMortgageParams) {
+      return findBestMortgagePlan({
+        ...autoMortgageParams[propertyType],
+        ...costs,
+        propertyType,
+        familySavings: currentSavings,
+        minSafetyBuffer: safetyBuffer,
+      }).recommended;
+    }
+    return { upfront: calculateUpfrontCosts({ ...costs, downPaymentRatio }), downPaymentRatio };
+  };
 
+  return prices.map((price) => {
+    const newPurchase = purchaseAt(price, 'new');
+    const oldPurchase = purchaseAt(price, 'old');
+    const newUp = newPurchase.upfront;
+    const oldUp = oldPurchase.upfront;
     const newRequired = newUp.total + safetyBuffer;
     const oldRequired = oldUp.total + safetyBuffer;
     const newGap = newRequired - currentSavings;
@@ -971,6 +983,9 @@ export function buildSavingsLadder({
       stampDuty: newUp.stampDuty,
       stampDutyRate: newUp.stampDutyRate,
       downPayment: newUp.downPayment,
+      newDownPaymentRatio: newPurchase.downPaymentRatio,
+      oldDownPayment: oldUp.downPayment,
+      oldDownPaymentRatio: oldPurchase.downPaymentRatio,
       newRequired,
       newGap,
       newMonths: calcMonths(newGap),
@@ -991,8 +1006,8 @@ export function buildSavingsLadder({
  */
 export function analyzeRentVsBuyThresholds(params) {
   const {
-    targetPrice = 7_000_000,
     downPaymentRatio = 0.2,
+    newDownPaymentRatio = downPaymentRatio,
     monthlyRent = 17_500,
     annualInterestRate = 0.035,
     loanYears = 30,
@@ -1011,7 +1026,7 @@ export function analyzeRentVsBuyThresholds(params) {
   const oldY30 = sim30ZeroRent.oldProp.yearly[29];
 
   // 2. "Interest + Maintenance <= Monthly Rent" (Sunk Cost Parity) threshold
-  const ltv = Math.max(0.01, 1 - downPaymentRatio);
+  const ltv = Math.max(0.01, 1 - newDownPaymentRatio);
   const autoMip = getHkmcMipRates({ ltv, loanYears, isFirstTime: true });
   const effectiveMipRate =
     typeof mipRate === 'number' && !Number.isNaN(mipRate) ? mipRate : autoMip.singleRate;
@@ -1337,8 +1352,7 @@ export function calculateHsbcMortgage({
  * 3) Monthly sunk cost (first-month interest + maintenance) < monthly rent
  * 4) Full household post-move-in cashflow (living + childcare + insurance/12 + maintenance + other debt)
  */
-export function recommendPriceBySavings({
-  currentSavings = 1_475_301,
+function createSavingsPriceSearch({
   householdIncome = 91_000,
   otherMonthlyDebt = 0,
   monthlyRent = 17_500,
@@ -1373,7 +1387,7 @@ export function recommendPriceBySavings({
     monthlyTax +
     (Number(otherMonthlyDebt) || 0);
 
-  const solveFor = (isNew, dpRatio) => {
+  const solveFor = (isNew, dpRatio, currentSavings) => {
     const commRate = isNew ? (newCommission ? 0.01 : 0) : (oldCommission ? 0.01 : 0);
     const renoCost = isNew
       ? (newRenovation ? newRenovationCost : 0)
@@ -1501,6 +1515,7 @@ export function recommendPriceBySavings({
       downPayment: Math.round(ev.upfront.downPayment),
       baseLoan: Math.round(ev.baseLoan),
       mipPremium: ev.mip.needsMip ? Math.round(ev.mip.netPremium) : 0,
+      mipRate: ev.mip.rate,
       totalLoan: Math.round(ev.totalLoan),
       monthlyPayment: Math.round(ev.monthlyPayment),
       baseLoanInterest: Math.round(ev.baseLoanInterest),
@@ -1527,29 +1542,14 @@ export function recommendPriceBySavings({
     };
   };
 
-  // Scan LTV from 50% to 90% (in 1% increments) to find the HIGHEST recommended price
-  // where savings, DSR <= 50%, post-move-in cashflow, and sunk cost < rent all hold.
-  const pickOptimalLtv = (isNew) => {
-    const candidateDps = [];
-    for (let ltvPct = 50; ltvPct <= 90; ltvPct += 1) {
-      candidateDps.push((100 - ltvPct) / 100);
-    }
-    const results = candidateDps.map((dp) => solveFor(isNew, dp));
-    const feasible = results.filter((r) => r.affordable);
+  // Scan 50%-90% LTV in 1% increments.
+  const scan = (isNew, currentSavings) =>
+    Array.from({ length: 41 }, (_, i) => solveFor(isNew, (50 - i) / 100, currentSavings));
+  const fallback = (isNew, currentSavings) => solveFor(isNew, downPaymentRatio, currentSavings);
 
-    if (!feasible.length) {
-      return solveFor(isNew, downPaymentRatio);
-    }
-
-    const safeSurplus = feasible.filter((r) => r.postMoveInSurplus >= 5_000);
-    const pool = safeSurplus.length ? safeSurplus : feasible;
-
-    // Always pick the HIGHEST recommended price; break ties by preferring no-MIP / lowest LTV
-    const chosen = [...pool].sort((a, b) => {
-      if (b.recommendedPrice !== a.recommendedPrice) return b.recommendedPrice - a.recommendedPrice;
-      if (a.needsMip !== b.needsMip) return a.needsMip ? 1 : -1;
-      return a.ltvPercent - b.ltvPercent;
-    })[0];
+  const recommend = (isNew, currentSavings) => {
+    const chosen = pickSavingsPrice(scan(isNew, currentSavings));
+    if (!chosen) return fallback(isNew, currentSavings);
 
     const reason = chosen.needsMip
       ? '在儲蓄、入息及日常開支許可下，可達致「消耗成本低於月租」的最高價位'
@@ -1561,12 +1561,118 @@ export function recommendPriceBySavings({
     };
   };
 
+  return { scan, fallback, recommend, solveFor };
+}
+
+function pickSavingsPrice(candidates) {
+  const feasible = candidates.filter((r) => r.affordable);
+  const safe = feasible.filter((r) => r.postMoveInSurplus >= 5_000);
+  return (safe.length ? safe : feasible).sort((a, b) => {
+    if (b.recommendedPrice !== a.recommendedPrice) return b.recommendedPrice - a.recommendedPrice;
+    if (a.needsMip !== b.needsMip) return a.needsMip ? 1 : -1;
+    return a.ltvPercent - b.ltvPercent;
+  })[0];
+}
+
+export function recommendPriceBySavings({ currentSavings = 1_475_301, ...params } = {}) {
+  const { recommend, solveFor } = createSavingsPriceSearch(params);
   return {
-    newProp: pickOptimalLtv(true),
-    oldProp: pickOptimalLtv(false),
-    newProp90: solveFor(true, 0.1),
-    oldProp90: solveFor(false, 0.1),
+    newProp: recommend(true, currentSavings),
+    oldProp: recommend(false, currentSavings),
+    newProp90: solveFor(true, 0.1, currentSavings),
+    oldProp90: solveFor(false, 0.1, currentSavings),
   };
+}
+
+/** Minimum additional whole dollars needed for the Page 1 buy verdict, or null if unreachable. */
+export function findAdditionalSavingsToBuy(simParams, savingsParams, autoMortgageParams) {
+  const { targetPrice } = simParams;
+  const { currentSavings } = savingsParams;
+  const { scan, fallback } = createSavingsPriceSearch(savingsParams);
+  const costByRatio = new Map();
+  const beatsRent = (newDownPaymentRatio) => {
+    if (!costByRatio.has(newDownPaymentRatio)) {
+      const { newProp } = simulateRentVsBuy({
+        ...simParams,
+        newDownPaymentRatio,
+        horizonYears: 30,
+        rentGrowthRate: 0,
+      });
+      const year = newProp.yearly.at(-1);
+      costByRatio.set(newDownPaymentRatio, year.cumulativeBuySunkCost < year.cumulativeRentPaid);
+    }
+    return costByRatio.get(newDownPaymentRatio);
+  };
+  const snapshot = (extra) => {
+    const savings = currentSavings + extra;
+    const plan = autoMortgageParams && findBestMortgagePlan({
+      ...autoMortgageParams,
+      price: targetPrice,
+      familySavings: savings,
+    });
+    const quotes = scan(true, savings);
+    const chosen = pickSavingsPrice(quotes);
+    return {
+      extra,
+      quotes,
+      chosen,
+      fallback: !chosen && fallback(true, savings),
+      costPass: beatsRent(plan ? plan.recommended.downPaymentRatio : simParams.newDownPaymentRatio),
+      options: plan?.allOptions ?? [],
+    };
+  };
+  const qualifies = (point) =>
+    point.costPass && (point.chosen || point.fallback).recommendedPrice > targetPrice;
+  const samePlans = (a, b) => a.options.every((option, i) => option.status === b.options[i].status);
+
+  const lower = snapshot(0);
+  if (qualifies(lower)) return 0;
+  if (!lower.costPass && !lower.options.some((option) => beatsRent(option.downPaymentRatio))) {
+    return null;
+  }
+
+  const unlimited = snapshot(Infinity);
+  const fallbackLimit = fallback(true, Infinity).recommendedPrice;
+  if (
+    !unlimited.quotes.some((quote) => quote.recommendedPrice > targetPrice) &&
+    !(lower.fallback && fallbackLimit > targetPrice)
+  ) {
+    return null;
+  }
+
+  const settled = (point) =>
+    samePlans(point, unlimited) &&
+    point.quotes.every((quote, i) => quote.recommendedPrice === unlimited.quotes[i].recommendedPrice) &&
+    (!point.fallback || point.fallback.recommendedPrice === fallbackLimit);
+  let upper = snapshot(10_000);
+  while (!settled(upper) && !qualifies(upper)) {
+    upper = snapshot(upper.extra * 2);
+  }
+
+  const search = (low, high) => {
+    if (qualifies(low)) return low.extra;
+    if (!low.costPass && samePlans(low, high)) return null;
+
+    // Candidate prices rise with savings, but the preferred candidate can change.
+    // Within a single MIP tier, post-move-in surplus falls as the candidate's price rises.
+    const sameTier = (i) =>
+      low.quotes[i].affordable && low.quotes[i].mipRate === high.quotes[i].mipRate;
+    const alwaysSafe = high.quotes.some((quote, i) => sameTier(i) && quote.postMoveInSurplus >= 5_000);
+    const couldPass = high.quotes.some(
+      (quote, i) =>
+        quote.recommendedPrice > targetPrice &&
+        (!alwaysSafe || !sameTier(i) || low.quotes[i].postMoveInSurplus >= 5_000)
+    );
+    const fallbackCouldPass =
+      low.fallback &&
+      (high.fallback ? high.fallback.recommendedPrice : fallbackLimit) > targetPrice;
+    if (!couldPass && !fallbackCouldPass) return null;
+    if (high.extra - low.extra <= 1) return qualifies(high) ? high.extra : null;
+
+    const mid = snapshot(Math.floor((low.extra + high.extra) / 2));
+    return search(low, mid) ?? search(mid, high);
+  };
+  return search(lower, upper);
 }
 
 /**

@@ -72,7 +72,7 @@
           </div>
 
           <div class="field">
-            <label for="p1-dp-ratio">預算首期成數（租買對比用）</label>
+            <label for="p1-dp-ratio">預算首期成數（手動設定）</label>
             <div class="input-wrap has-suffix">
               <input type="number" id="p1-dp-ratio" min="10" max="90" step="1" />
               <span class="input-suffix">%</span>
@@ -83,7 +83,7 @@
           <div class="toggle-row">
             <div class="toggle-label-wrap">
               <span class="toggle-title">首期自動調整（Auto-Adjust）</span>
-              <span class="toggle-desc">Page 2 優先 30% 首期，不足時自動建議按揭成數；關閉時沿用上方預算首期成數</span>
+              <span class="toggle-desc">第 1、2 頁主方案優先 30% 首期，不足時自動建議按揭成數；關閉時沿用上方預算首期成數</span>
             </div>
             <label class="switch">
               <input type="checkbox" id="p2-auto-dp" />
@@ -512,7 +512,7 @@
                 <p class="card-subtitle" id="p1-ladder-sub">自動按香港 2026 最新從價印花稅稅階計算，並估算達標所需儲蓄月數</p>
               </div>
               <div class="segmented" id="p1-ladder-mode">
-                <button type="button" data-dp="selected" class="active">按已選首期</button>
+                <button type="button" data-dp="selected" class="active">按首期設定</button>
                 <button type="button" data-dp="0.3">7成按揭 (免按保)</button>
                 <button type="button" data-dp="0.1">9成按揭 (最低首期)</button>
               </div>
@@ -952,6 +952,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261213m"></script>
+  <script type="module" src="js/app.js?v=20261215d"></script>
 </body>
 </html>

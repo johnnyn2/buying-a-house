@@ -12,9 +12,10 @@ import {
   analyzeRentVsBuyThresholds,
   calculateHsbcMortgage,
   recommendPriceBySavings,
+  findAdditionalSavingsToBuy,
   formatHKD,
   formatWan,
-} from './calc.js?v=20261213m';
+} from './calc.js?v=20261215d';
 import {
   renderRentVsBuyChart,
   renderSavingsLadderChart,
@@ -486,14 +487,14 @@ function showDownPaymentWarning({ contextLabel, price, dpRatio, requiredDp, savi
 
   const body = document.getElementById('dp-warning-body');
   body.innerHTML = `
-    <p style="margin:0;">您的現有儲蓄不足以支付<strong>${contextLabel}</strong>的預算首期（未計印花稅、律師費、佣金及裝修等雜費）：</p>
+    <p style="margin:0;">您的現有儲蓄不足以支付<strong>${contextLabel}</strong>的首期（未計印花稅、律師費、佣金及裝修等雜費）：</p>
     <div class="modal-summary">
       <div class="modal-summary-row">
         <span>目標樓價（首期 ${Math.round(dpRatio * 100)}%）</span>
         <strong class="num">${formatHKD(price)}</strong>
       </div>
       <div class="modal-summary-row">
-        <span>預算首期金額</span>
+        <span>首期金額</span>
         <strong class="num">${formatHKD(requiredDp)}</strong>
       </div>
       <div class="modal-summary-row">
@@ -519,7 +520,7 @@ function checkDownPaymentWarning() {
 
   if (activeTab === 'page1') {
     const price = Number(state.p1TargetPrice) || 0;
-    const dpRatio = Number(state.p1DownPaymentRatio) || 0;
+    const dpRatio = getPage1DownPaymentRatio('new');
     const requiredDp = price * dpRatio;
     if (requiredDp > 0 && savings < requiredDp) {
       showDownPaymentWarning({
@@ -576,11 +577,25 @@ function switchTab(tabId) {
 }
 
 /* ==================== RENDER PAGE 1 ==================== */
+function getPage1DownPaymentRatio(type) {
+  if (!state.p2AutoDp) return state.p1DownPaymentRatio;
+  const { recommended } = findBestMortgagePlan({
+    ...getPage2BaseParams(type),
+    price: state.p1TargetPrice,
+  });
+  return recommended.downPaymentRatio;
+}
+
 function renderPage1() {
   const hh = getHouseholdNumbers();
+  const newDownPaymentRatio = getPage1DownPaymentRatio('new');
+  const oldDownPaymentRatio = getPage1DownPaymentRatio('old');
+  const formatDp = (ratio) => `${Number((ratio * 100).toFixed(2))}%`;
+  const dpMode = state.p2AutoDp ? '自動首期' : '預算首期';
   const simParams = {
     targetPrice: state.p1TargetPrice,
-    downPaymentRatio: state.p1DownPaymentRatio,
+    newDownPaymentRatio,
+    oldDownPaymentRatio,
     monthlyRent: state.monthlyRent,
     investSavings: state.p1InvestToggle,
     investReturnRate: state.p1InvestRate / 100,
@@ -606,7 +621,7 @@ function renderPage1() {
 
   const sim = simulateRentVsBuy(simParams);
   const threshold = analyzeRentVsBuyThresholds(simParams);
-  const savingsRec = recommendPriceBySavings({
+  const savingsParams = {
     currentSavings: state.familySavings,
     householdIncome: hh.totalNet,
     otherMonthlyDebt: state.p2OtherDebt,
@@ -631,15 +646,13 @@ function renderPage1() {
     furnitureMovingCost: state.p2FurnitureCost,
     newHandoverMiscCost: state.p2NewHandoverCost,
     mipRate: null,
-  });
+  };
+  const savingsRec = recommendPriceBySavings(savingsParams);
 
-  const ladderDp =
-    state.p1LadderMode === 'selected' ? state.p1DownPaymentRatio : Number(state.p1LadderMode);
-
-  const ladder = buildSavingsLadder({
+  const ladderParams = {
     currentSavings: state.familySavings,
     monthlySavingsCapacity: hh.monthlySavingsCapacity,
-    downPaymentRatio: ladderDp,
+    downPaymentRatio: state.p1DownPaymentRatio,
     legalFee: state.p2LegalFee,
     fireInsuranceRate: state.p2FireRate,
     newCommission: state.p1NewCommission,
@@ -651,84 +664,88 @@ function renderPage1() {
     furnitureMovingCost: state.p2FurnitureCost,
     newHandoverMiscCost: state.p2NewHandoverCost,
     safetyBuffer: state.p1Buffer,
+  };
+  const budgetLadder = buildSavingsLadder({
+    ...ladderParams,
+    autoMortgageParams: state.p2AutoDp
+      ? { new: getPage2BaseParams('new'), old: getPage2BaseParams('old') }
+      : null,
   });
+  const fixedLadderDp = state.p1LadderMode === 'selected' ? null : Number(state.p1LadderMode);
+  const ladder =
+    fixedLadderDp === null
+      ? budgetLadder
+      : buildSavingsLadder({ ...ladderParams, downPaymentRatio: fixedLadderDp });
 
   // Highest price currently unlocked in ladder
-  const maxNewUnlocked = [...ladder].reverse().find((r) => r.newReady)?.price || 0;
-  const maxOldUnlocked = [...ladder].reverse().find((r) => r.oldReady)?.price || 0;
+  const maxNewUnlocked = budgetLadder.findLast((r) => r.newReady);
+  const maxOldUnlocked = budgetLadder.findLast((r) => r.oldReady);
+  const budgetLabel = (ratio) =>
+    `按${dpMode}${ratio === undefined ? '' : ` ${formatDp(ratio)}`} + 雜費 + ${formatWan(state.p1Buffer)} 應急計`;
 
   const newBE = sim.newProp.breakevenYear;
   const oldBE = sim.oldProp.breakevenYear;
-  const newUpfrontTotal = sim.newProp.upfront.total + state.p1Buffer;
-  const oldUpfrontTotal = sim.oldProp.upfront.total + state.p1Buffer;
-  const newReadyNow = state.familySavings >= newUpfrontTotal;
-  const oldReadyNow = state.familySavings >= oldUpfrontTotal;
-  const anyReadyNow = newReadyNow || oldReadyNow;
+  const coversUpfront = state.familySavings >= sim.newProp.upfront.total + state.p1Buffer;
 
-  // Verdict Banner: Strictly separate "儲蓄能力 (買唔買得起)" vs "財務明智度 (應租定應買)"
   const verdictEl = document.getElementById('p1-verdict');
-  const wiseToBuy = threshold.isBuyingNewWise || threshold.isBuyingOldWise;
   const sunkParityPmt = threshold.sunkParity.monthlyPayment;
   const newY30 = threshold.zeroRent30Y.newProp;
   const oldY30 = threshold.zeroRent30Y.oldProp;
+  const finalYear = newY30.yearly.at(-1);
+  const buyCost = finalYear.cumulativeBuySunkCost;
+  const rentCost = finalYear.cumulativeRentPaid;
+  const buyCostsLess = buyCost < rentCost;
+  const recommendedPrice = savingsRec.newProp.recommendedPrice;
+  const targetPrice = state.p1TargetPrice;
+  const readyToBuy = buyCostsLess && recommendedPrice > targetPrice;
+  const extraSavings = readyToBuy
+    ? null
+    : findAdditionalSavingsToBuy(simParams, savingsParams, state.p2AutoDp ? getPage2BaseParams('new') : null);
+  const pricePill = `<span class="verdict-badge badge-info">最高建議入市價位（新樓）：${recommendedPrice ? formatWan(recommendedPrice) : '暫未達標'}</span>`;
+  const targetLabel = formatWan(targetPrice);
 
-  const savingsPill = anyReadyNow
-    ? `<span class="verdict-badge badge-info">儲蓄能力：已達入市門檻${newReadyNow && !oldReadyNow ? '（僅新樓）' : ''}</span>`
-    : `<span class="verdict-badge badge-danger">儲蓄能力：尚欠 ${formatHKD(Math.min(newUpfrontTotal, oldUpfrontTotal) - state.familySavings)}</span>`;
+  let statusClass;
+  let decisionPill;
+  let headline;
 
-  let statusClass = 'status-tight';
-  let decisionPill = '';
-  let headline = '';
-  let detail = '';
-
-  const sunkDiff = newY30.sunkMonthlyCost - state.monthlyRent;
-
-  if (wiseToBuy && anyReadyNow) {
+  if (readyToBuy) {
     statusClass = 'status-affordable';
-    decisionPill = `<span class="verdict-badge badge-success">財務建議：轉租為買具優勢 ✓</span>`;
-    headline = `儲蓄達標，且以月租 ${formatHKD(state.monthlyRent)} 計，長線持有目標物業比繼續租樓更划算`;
-  } else if (wiseToBuy && !anyReadyNow) {
+    decisionPill = `<span class="verdict-badge badge-success">財務建議：推薦買樓 ✓</span>`;
+    headline = `目標樓價 ${targetLabel} 低於建議上限，買樓 30 年的消耗成本亦低於租金`;
+  } else if (buyCostsLess) {
     statusClass = 'status-tight';
-    decisionPill = `<span class="verdict-badge badge-warning">財務建議：買樓較划算 · 先累積儲蓄</span>`;
-    headline = `財務模型偏向轉租為買，但現有儲蓄距離 ${formatWan(state.p1TargetPrice)} 前期開支仍欠 ${formatHKD(newUpfrontTotal - state.familySavings)}`;
-  } else if (!wiseToBuy && anyReadyNow) {
-    statusClass = 'status-tight';
-    decisionPill = `<span class="verdict-badge badge-warning">財務建議：有能力買，但現時「繼續租樓」更明智</span>`;
-    headline =
-      sunkDiff <= 0
-        ? `儲蓄足夠入市 ${formatWan(state.p1TargetPrice)} 且月消耗成本已平過租，但計及前期雜費${state.p1InvestToggle ? '及首期投資回報' : ''}，30 年淨資產仍較租樓少 ${formatHKD(Math.abs(newY30.buyAdvantage))}`
-        : `儲蓄雖足夠入市 ${formatWan(state.p1TargetPrice)}，但現時月消耗成本 ${formatHKD(newY30.sunkMonthlyCost)} 高於月租 ${formatHKD(state.monthlyRent)}`;
+    const advice = extraSavings !== null ? '繼續儲錢' : '暫未建議入市';
+    decisionPill = `<span class="verdict-badge badge-warning">財務建議：買樓較慳 · ${advice}</span>`;
+    const priceNote = !recommendedPrice
+      ? '目前未達建議入市條件'
+      : `目標樓價 ${targetLabel} ${recommendedPrice === targetPrice ? '剛好等於' : '高於'}建議上限`;
+    headline = `買樓 30 年的消耗成本較低，但${priceNote}`;
   } else {
-    statusClass = 'status-unaffordable';
-    decisionPill = `<span class="verdict-badge badge-danger">財務建議：繼續租樓更有利 · 同時儲蓄</span>`;
-    headline = `現時繼續租樓（${formatHKD(state.monthlyRent)}/月）財務壓力更低，建議邊租邊儲蓄`;
+    statusClass = coversUpfront ? 'status-tight' : 'status-unaffordable';
+    const badge = coversUpfront ? 'badge-warning' : 'badge-danger';
+    decisionPill = `<span class="verdict-badge ${badge}">財務建議：繼續租樓</span>`;
+    headline = `買樓 30 年的消耗成本${buyCost === rentCost ? '與租金相同' : '高於租金'}，暫不建議轉租為買`;
   }
 
   const beTextNew = newBE ? `約第 ${newBE} 年` : '超過 30 年';
   const beTextOld = oldBE ? `約第 ${oldBE} 年` : '超過 30 年';
-  const trailingAdvice =
-    sunkDiff <= 0 && !wiseToBuy
-      ? `雖然目前「息+管理費」已低於月租（月供低於平手線 <strong>${formatHKD(sunkParityPmt)}</strong>），但計及印花稅、按保費${
-          state.p1InvestToggle ? `及首期資金 ${state.p1InvestRate}% 年投資回報` : ''
-        }後，30 年內仍以租樓佔優；若關閉首期投資假設或壓低買樓前期開支，買樓優勢會更明顯。`
-      : sunkDiff <= 0
-      ? `目前「息+管理費」已低於月租（月供低於平手線 <strong>${formatHKD(sunkParityPmt)}</strong>），長線自住具備防守力。`
-      : `當月供回落至約 <strong>${formatHKD(sunkParityPmt)}</strong> 以下（息+管理費 ≤ 月租），轉租為買才具明顯防守力。`;
-
-  detail = `目前目標新樓每月沉沒成本（首月利息 + 管理費）約 <strong>${formatHKD(newY30.sunkMonthlyCost)}</strong>（${
-    sunkDiff > 0 ? `比月租貴 ${formatHKD(sunkDiff)}` : `比月租平 ${formatHKD(Math.abs(sunkDiff))}`
-  }）；在 <strong>30 年資產對比</strong>下，買新樓淨資產比繼續租樓${
-    newY30.buyAdvantage >= 0
-      ? `多 <strong>${formatHKD(newY30.buyAdvantage)}</strong>`
-      : `少 <strong>${formatHKD(Math.abs(newY30.buyAdvantage))}</strong>`
-  }。${trailingAdvice}`;
+  const detail = `買新樓 30 年的累積消耗成本（不計首期及還本）為 <strong>${formatHKD(buyCost)}</strong>，同期租金為 <strong>${formatHKD(rentCost)}</strong>。第 30 年買新樓淨資產${
+    newY30.buyAdvantage === 0
+      ? '與租樓相同'
+      : `比租樓${newY30.buyAdvantage > 0 ? '多' : '少'} <strong>${formatHKD(Math.abs(newY30.buyAdvantage))}</strong>`
+  }。`;
+  const savingsDetail =
+    extraSavings !== null
+      ? `其他設定不變，預計再儲 <strong>${formatHKD(extraSavings)}</strong>，便符合建議入市條件。`
+      : '按目前設定，單靠增加儲蓄未能同時滿足建議入市價位及 30 年買樓成本低於租金的條件。';
 
   verdictEl.className = `verdict-banner ${statusClass}`;
   verdictEl.innerHTML = `
     <div class="verdict-top">
       <div>
-        <div class="badge-row">${savingsPill}${decisionPill}</div>
+        <div class="badge-row">${pricePill}${decisionPill}</div>
         <h2 class="verdict-headline">${headline}</h2>
+        ${!readyToBuy ? `<p class="verdict-detail">${savingsDetail}</p>` : ''}
         <p class="verdict-detail">${detail}</p>
       </div>
     </div>
@@ -749,13 +766,13 @@ function renderPage1() {
     </div>
     <div class="kpi-card">
       <div class="kpi-label">現有儲蓄可買最高新樓</div>
-      <div class="kpi-value num text-success">${maxNewUnlocked ? formatWan(maxNewUnlocked) : '< $400萬'}</div>
-      <div class="kpi-sub">按 ${Math.round(ladderDp * 100)}% 首期 + 雜費 + ${formatWan(state.p1Buffer)} 應急計</div>
+      <div class="kpi-value num text-success">${maxNewUnlocked ? formatWan(maxNewUnlocked.price) : '< $400萬'}</div>
+      <div class="kpi-sub">${budgetLabel(maxNewUnlocked?.newDownPaymentRatio)}</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">現有儲蓄可買最高舊樓</div>
-      <div class="kpi-value num text-primary">${maxOldUnlocked ? formatWan(maxOldUnlocked) : '< $400萬'}</div>
-      <div class="kpi-sub">${state.p1OldCommission ? '含1%佣金' : '免佣金'} · ${state.p1OldRenovation ? `舊樓裝修 ${formatWan(state.p1OldRenoCost)}` : '無額外裝修'}</div>
+      <div class="kpi-value num text-primary">${maxOldUnlocked ? formatWan(maxOldUnlocked.price) : '< $400萬'}</div>
+      <div class="kpi-sub">${budgetLabel(maxOldUnlocked?.oldDownPaymentRatio)}</div>
     </div>
   `;
 
@@ -929,7 +946,7 @@ function renderPage1() {
           </li>
         </ul>
       </div>
-      <div class="callout ${wiseToBuy ? 'info' : 'warn'}">
+      <div class="callout ${threshold.isBuyingNewWise || threshold.isBuyingOldWise ? 'info' : 'warn'}">
         <div style="font-weight:700;margin-bottom:6px;">⚖️ 租定買決策準則</div>
         <ul style="margin:6px 0 0;padding-left:18px;font-size:0.84rem;line-height:1.65;">
           <li><strong>應該繼續租樓：</strong>當「首月利息 + 管理費 (${formatHKD(newY30.sunkMonthlyCost)})」高於月租 (${formatHKD(state.monthlyRent)})、預期短期內（&lt;5–7年）換樓／搬遷，或你懂得將首期與每月省下的差額作穩健投資。</li>
@@ -943,6 +960,7 @@ function renderPage1() {
   // 30-Year Asset Comparison strictly under 0% Rent Growth (Table)
   const isZeroRentNew = state.p1ZeroRentType !== 'old';
   const activeZeroRent = isZeroRentNew ? newY30 : oldY30;
+  const activeDp = isZeroRentNew ? newDownPaymentRatio : oldDownPaymentRatio;
   const zeroRentRowsHtml = activeZeroRent.yearly
     .map((r, idx) => {
       const highlight = r.year === 30 ? ' class="row-highlight"' : '';
@@ -1006,7 +1024,7 @@ function renderPage1() {
     <div class="card-header">
       <div>
         <h2 class="card-title">30 年租樓 vs 買樓資產對比</h2>
-        <p class="card-subtitle">以現時月租 ${formatHKD(state.monthlyRent)} 及樓價 ${formatWan(state.p1TargetPrice)}（月供 ${formatHKD(activeZeroRent.monthlyPayment)}）比較「${isZeroRentNew ? '買新樓' : '買舊樓'}」與繼續租樓；${
+        <p class="card-subtitle">以現時月租 ${formatHKD(state.monthlyRent)} 及樓價 ${formatWan(state.p1TargetPrice)}（${dpMode} ${formatDp(activeDp)} · 月供 ${formatHKD(activeZeroRent.monthlyPayment)}）比較「${isZeroRentNew ? '買新樓' : '買舊樓'}」與繼續租樓；${
           state.p1InvestToggle ? `租樓資金按年化 ${state.p1InvestRate}% 複息滾存` : '租樓資金不作投資（純現金儲蓄）'
         }</p>
       </div>
@@ -1072,8 +1090,12 @@ function renderPage1() {
   });
 
   // Chart subtitles
+  const chartDp =
+    newDownPaymentRatio === oldDownPaymentRatio
+      ? formatDp(newDownPaymentRatio)
+      : `新樓 ${formatDp(newDownPaymentRatio)}／舊樓 ${formatDp(oldDownPaymentRatio)}`;
   document.getElementById('p1-rvb-sub').textContent =
-    `目標樓價 ${formatWan(state.p1TargetPrice)} · ${Math.round(state.p1DownPaymentRatio * 100)}% 首期 · ${
+    `目標樓價 ${formatWan(state.p1TargetPrice)} · ${dpMode} ${chartDp} · ${
       state.p1InvestToggle ? `租樓投資年回報 ${state.p1InvestRate}%` : '租樓現金無投資'
     }`;
 
@@ -1082,8 +1104,14 @@ function renderPage1() {
   renderSavingsLadderChart('chart-savings-ladder', ladder, state.familySavings);
 
   // Ladder Table
+  const ladderModeNote =
+    fixedLadderDp !== null
+      ? `比較方案：固定 ${formatDp(fixedLadderDp)} 首期`
+      : state.p2AutoDp
+      ? '按各樓價及新舊樓類別自動調整首期'
+      : `以預算首期 ${formatDp(state.p1DownPaymentRatio)} 計算`;
   document.getElementById('p1-ladder-sub').textContent =
-    `以 ${Math.round(ladderDp * 100)}% 首期（借 ${Math.round((1 - ladderDp) * 100)}%）計算；估算月儲蓄能力 ${formatHKD(hh.monthlySavingsCapacity)}（連動 Page 2）`;
+    `${ladderModeNote}；估算月儲蓄能力 ${formatHKD(hh.monthlySavingsCapacity)}（連動 Page 2）`;
 
   const tbody = document.getElementById('p1-ladder-body');
   tbody.innerHTML = ladder
@@ -1095,12 +1123,16 @@ function renderPage1() {
       const oldStatus = r.oldReady
         ? `<span class="verdict-badge badge-success">已達標 (+${formatHKD(Math.abs(r.oldGap))})</span>`
         : `<span class="verdict-badge badge-danger">欠 ${formatHKD(r.oldGap)}${r.oldMonths ? ` · 約${r.oldMonths}個月` : ''}</span>`;
+      const downPayment =
+        r.downPayment === r.oldDownPayment
+          ? formatHKD(r.downPayment)
+          : `新樓 ${formatHKD(r.downPayment)}<br/>舊樓 ${formatHKD(r.oldDownPayment)}`;
 
       return `
         <tr class="${isTarget ? 'highlight-row' : ''}">
           <td class="num"><strong>${formatWan(r.price)}</strong></td>
           <td class="num">${formatHKD(r.stampDuty)} <span style="color:var(--text-light)">(${(r.stampDutyRate * 100).toFixed(2)}%)</span></td>
-          <td class="num">${formatHKD(r.downPayment)}</td>
+          <td class="num">${downPayment}</td>
           <td class="num"><strong>${formatHKD(r.newRequired)}</strong></td>
           <td class="num">${newStatus}</td>
           <td class="num"><strong>${formatHKD(r.oldRequired)}</strong></td>
@@ -1318,9 +1350,9 @@ function renderPage2() {
   let activeNeedsMip = false;
   let mipHintText = '';
   if (isPage1Active) {
-    const dpPct = Math.round(state.p1DownPaymentRatio * 100);
+    const dpPct = Math.round(newEval.downPaymentRatio * 100);
     const ltvPct = 100 - dpPct;
-    const activeLtv = Math.max(0, 1 - state.p1DownPaymentRatio);
+    const activeLtv = Math.max(0, 1 - newEval.downPaymentRatio);
     activeNeedsMip = activeLtv > 0.7001;
     const p1Mip = getHkmcMipRates({
       ltv: activeLtv,
@@ -1328,7 +1360,7 @@ function renderPage2() {
       isFirstTime: true,
     });
     activeMipRate = state.p2MipMode === 'annual' ? p1Mip.annualFirstRate : p1Mip.singleRate;
-    mipHintText = `依 ${dpPct}% 首期（借 ${ltvPct}% · ${state.p1LoanYears}年）`;
+    mipHintText = `依${state.p2AutoDp ? '自動推薦' : '預算'} ${dpPct}% 首期（借 ${ltvPct}% · ${state.p1LoanYears}年）`;
   } else {
     const dpPct = Math.round(focusEval.downPaymentRatio * 100);
     const ltvPct = Math.round(focusEval.ltv * 100);

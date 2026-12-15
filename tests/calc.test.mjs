@@ -14,6 +14,7 @@ import {
   analyzeRentVsBuyThresholds,
   calculateHsbcMortgage,
   recommendPriceBySavings,
+  findAdditionalSavingsToBuy,
 } from '../js/calc.js';
 
 test('HK Stamp Duty (effective 26 Feb 2026) exact tiers', () => {
@@ -115,6 +116,28 @@ test('Savings ladder marks affordable tiers accurately', () => {
   assert.equal(ladder[2].newReady, false);
 });
 
+test('Savings ladder adjusts each price and property type only when Auto-Adjust is configured', () => {
+  const params = {
+    prices: [4_000_000, 7_000_000],
+    currentSavings: 1_475_301,
+    safetyBuffer: 150_000,
+    downPaymentRatio: 0.2,
+  };
+  const [lower, higher] = buildSavingsLadder({
+    ...params,
+    autoMortgageParams: { new: { offPlanMonths: 16 }, old: {} },
+  });
+  assert.equal(lower.downPayment, 1_200_000);
+  assert.equal(higher.downPayment, 2_100_000);
+  assert.equal(higher.newReady, false);
+  assert.ok(higher.oldDownPaymentRatio < lower.oldDownPaymentRatio);
+  assert.ok(higher.oldDownPayment < higher.downPayment);
+
+  const [, manual] = buildSavingsLadder(params);
+  assert.equal(manual.downPayment, 1_400_000);
+  assert.equal(manual.oldDownPayment, 1_400_000);
+});
+
 test('Renovation toggles zero out renovation costs when disabled', () => {
   const sim = simulateRentVsBuy({
     targetPrice: 6_000_000,
@@ -166,6 +189,72 @@ test('Rent vs Buy threshold & 30-year 0% rent growth comparison', () => {
   // With 5% investment return and only 2% property growth, renting should beat buying at 30Y
   assert.equal(analysis.zeroRent30Y.newProp.beatsRent, false);
   assert.equal(analysis.isBuyingNewWise, false);
+});
+
+test('30-year comparison uses the down payment for each property type', () => {
+  const params = {
+    targetPrice: 6_000_000,
+    downPaymentRatio: 0.25,
+    annualInterestRate: 0.035,
+    propertyGrowthRate: 0,
+  };
+  const manual = analyzeRentVsBuyThresholds(params);
+  const adjusted = analyzeRentVsBuyThresholds({
+    ...params,
+    newDownPaymentRatio: 0.3,
+    oldDownPaymentRatio: 0.15,
+  });
+  const { newProp, oldProp } = adjusted.zeroRent30Y;
+
+  assert.equal(newProp.yearly[29].downPayment, 1_800_000);
+  assert.equal(oldProp.yearly[29].downPayment, 900_000);
+  assert.ok(
+    newProp.yearly[29].cumulativeBuySunkCost < manual.zeroRent30Y.newProp.yearly[29].cumulativeBuySunkCost
+  );
+  assert.ok(oldProp.monthlyPayment > manual.zeroRent30Y.oldProp.monthlyPayment);
+  assert.equal(manual.zeroRent30Y.newProp.yearly[29].downPayment, 1_500_000);
+  assert.equal(manual.zeroRent30Y.oldProp.yearly[29].downPayment, 1_500_000);
+});
+
+test('Savings target clears the recommended price ceiling, not just upfront costs', () => {
+  const sim = { targetPrice: 7_000_000, monthlyRent: 24_000, downPaymentRatio: 0.2 };
+  const profile = { currentSavings: 500_000, monthlyRent: sim.monthlyRent };
+  const extra = findAdditionalSavingsToBuy(sim, profile);
+  assert.ok(extra > 0);
+  const recommendedAt = (gap) =>
+    recommendPriceBySavings({ ...profile, currentSavings: profile.currentSavings + gap }).newProp.recommendedPrice;
+  assert.equal(recommendedAt(extra - 1), sim.targetPrice);
+  assert.ok(recommendedAt(extra) > sim.targetPrice);
+});
+
+test('Savings target recalculates Auto-Adjust until the 30-year cost is lower than rent', () => {
+  const sim = { targetPrice: 7_000_000, monthlyRent: 13_750, monthlyMaintenance: 7_000, annualInterestRate: 0.01 };
+  const profile = { ...sim, currentSavings: 1_250_000 };
+  const mortgage = { ...sim, propertyType: 'new', price: sim.targetPrice, loanYears: 30, offPlanMonths: 5 };
+  const extra = findAdditionalSavingsToBuy(sim, profile, mortgage);
+  assert.ok(extra > 0);
+  const costDifferenceAt = (gap) => {
+    const familySavings = profile.currentSavings + gap;
+    const { recommended } = findBestMortgagePlan({ ...mortgage, familySavings });
+    const { newProp } = simulateRentVsBuy({
+      ...sim, newDownPaymentRatio: recommended.downPaymentRatio, rentGrowthRate: 0, horizonYears: 30,
+    });
+    const year = newProp.yearly.at(-1);
+    return year.cumulativeBuySunkCost - year.cumulativeRentPaid;
+  };
+  assert.ok(recommendPriceBySavings(profile).newProp.recommendedPrice > sim.targetPrice);
+  assert.ok(costDifferenceAt(extra - 1) >= 0);
+  assert.ok(costDifferenceAt(extra) < 0);
+});
+
+test('Savings alone cannot overcome insufficient income or higher buying costs', () => {
+  const sim = { targetPrice: 7_000_000, monthlyRent: 24_000, downPaymentRatio: 0.2 };
+  const profile = { currentSavings: 500_000, monthlyRent: sim.monthlyRent };
+  assert.equal(findAdditionalSavingsToBuy(sim, { ...profile, householdIncome: 10_000 }), null);
+  assert.equal(
+    findAdditionalSavingsToBuy({ ...sim, monthlyRent: 1_000 }, { ...profile, monthlyRent: 1_000 }),
+    null
+  );
 });
 
 test('HSBC Mortgage Calculator computes loan, downpayment, total interest, and principal/interest split', () => {
